@@ -187,14 +187,29 @@ export function useNexusRoom() {
     });
 
     // Live auto-update detection from server!
-    // Triggers if server build is newer than running JS bundle OR newer than last build confirmed on this device
+    // Triggers if server build is newer than running JS bundle, last confirmed build, OR native shell build!
     const checkVersionMatch = (info) => {
       if (!info) return;
       const localVer = getAppVersion();
       const localBuild = Number(getBuildNumber()) || 1;
       const ackBuild = getAcknowledgedBuild();
       const serverBuild = Number(info.buildNumber) || 1;
-      if (serverBuild > localBuild || serverBuild > ackBuild || (info.version && info.version !== localVer)) {
+      const desktopBridge = getDesktopBridge();
+      const androidBridge = getAndroidBridge();
+      const desktopOutdated =
+        Boolean(desktopBridge?.isElectron) &&
+        Number(info.minDesktopNativeBuild || 1) > Number(desktopBridge?.nativeBuild || 1);
+      const androidOutdated =
+        Boolean(androidBridge?.isAndroidApp) &&
+        Number(info.minAndroidNativeBuild || 1) > Number(androidBridge?.nativeBuild || 1);
+
+      if (
+        desktopOutdated ||
+        androidOutdated ||
+        serverBuild > localBuild ||
+        serverBuild > ackBuild ||
+        (info.version && info.version !== localVer)
+      ) {
         setUpdateAvailable(info);
       }
     };
@@ -691,8 +706,14 @@ export function useNexusRoom() {
         }
       }
 
-      // 2. Check if browser supports getDisplayMedia
+      // 2. Check if older Android APK lacks native screen capture OR mobile browser lacks getDisplayMedia
       const bridge = getDesktopBridge();
+      if (androidBridge && !androidBridge.startScreenShare) {
+        setErrorBanner(
+          'Seu App Android está na versão antiga (v1.0.0) sem captura de tela. Baixe e instale a nova versão do APK para transmitir a tela do tablet!'
+        );
+        return { ok: false };
+      }
       if (!bridge && !(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function')) {
         setErrorBanner(
           'Seu navegador móvel não permite capturar tela diretamente. Instale o App NexusCast (.apk) no tablet/celular para transmitir sua tela!'

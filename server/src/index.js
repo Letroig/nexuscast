@@ -119,6 +119,7 @@ app.get('/api/rooms/public', (_req, res) => {
 });
 
 app.get('/api/downloads', (_req, res) => {
+  currentVersion = readVersionInfo();
   const files = [];
   if (fs.existsSync(UPDATES_DIR)) {
     for (const f of fs.readdirSync(UPDATES_DIR)) {
@@ -134,7 +135,13 @@ app.get('/api/downloads', (_req, res) => {
   }
   res.json({
     version: currentVersion.version,
-    desktopDownloadUrl: process.env.DESKTOP_DOWNLOAD_URL || (files[0]?.url ?? null),
+    desktopDownloadUrl:
+      process.env.DESKTOP_DOWNLOAD_URL ||
+      currentVersion.windowsInstallerUrl ||
+      files[0]?.url ||
+      null,
+    androidDownloadUrl:
+      process.env.ANDROID_DOWNLOAD_URL || currentVersion.androidApkUrl || null,
     files,
   });
 });

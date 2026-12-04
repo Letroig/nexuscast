@@ -58,6 +58,27 @@ public class MainActivity extends Activity {
 
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(Color.parseColor("#1E1F22"));
+        rootLayout.setFitsSystemWindows(true);
+
+        // Ensure Android 14/15 edge-to-edge status bar & navigation bar never overlap the app UI!
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+            rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars = insets.getInsets(
+                            android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.ime()
+                    );
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                } else {
+                    v.setPadding(
+                            insets.getSystemWindowInsetLeft(),
+                            insets.getSystemWindowInsetTop(),
+                            insets.getSystemWindowInsetRight(),
+                            insets.getSystemWindowInsetBottom()
+                    );
+                }
+                return insets;
+            });
+        }
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#1E1F22"));
@@ -121,11 +142,13 @@ public class MainActivity extends Activity {
         view.evaluateJavascript(
                 "window.nexusAndroid = {" +
                 "  isAndroidApp: true," +
+                "  nativeBuild: 3," +
                 "  getServerUrl: () => window.nexusAndroidBridge.getServerUrl()," +
                 "  setServerUrl: (u) => window.nexusAndroidBridge.setServerUrl(u)," +
                 "  clearCacheAndReload: () => window.nexusAndroidBridge.clearCacheAndReload()," +
                 "  startScreenShare: (w, h, fps) => window.nexusAndroidBridge.startScreenShare(w || 1280, h || 720, fps || 20)," +
-                "  stopScreenShare: () => window.nexusAndroidBridge.stopScreenShare()" +
+                "  stopScreenShare: () => window.nexusAndroidBridge.stopScreenShare()," +
+                "  openExternalUrl: (u) => window.nexusAndroidBridge.openExternalUrl(u)" +
                 "};",
                 null
         );
@@ -366,6 +389,17 @@ public class MainActivity extends Activity {
                 Intent svc = new Intent(MainActivity.this, ScreenCaptureService.class);
                 svc.setAction(ScreenCaptureService.ACTION_STOP);
                 startService(svc);
+            });
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(String url) {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
             });
         }
     }

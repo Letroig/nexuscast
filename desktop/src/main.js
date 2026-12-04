@@ -128,13 +128,11 @@ function setupAutoUpdater() {
   if (isDevArg || !app.isPackaged) return;
 
   try {
-    const base = (currentConfig.serverUrl || '').replace(/\/+$/, '');
-    if (base) {
-      autoUpdater.setFeedURL({
-        provider: 'generic',
-        url: `${base}/updates`,
-      });
-    }
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: 'Letroig',
+      repo: 'nexuscast',
+    });
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
 

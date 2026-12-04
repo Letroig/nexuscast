@@ -39,6 +39,7 @@ else if (bumpMinor) nextVersion = `${maj}.${min + 1}.0`;
 else nextVersion = `${maj}.${min}.${pat + 1}`;
 
 const nextInfo = {
+  ...verData,
   version: nextVersion,
   buildNumber: (Number(verData.buildNumber) || 1) + 1,
   releasedAt: new Date().toISOString(),
