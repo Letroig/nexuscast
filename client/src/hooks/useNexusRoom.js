@@ -1,7 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { WebRTCManager } from '../lib/webrtc.js';
-import { sfx, createVoiceActivityMonitor, RemoteAudioPlayer } from '../lib/audioProcessor.js';
+import {
+  sfx,
+  createVoiceActivityMonitor,
+  RemoteAudioPlayer,
+  createFilteredSystemAudioStream,
+} from '../lib/audioProcessor.js';
 import { getAppVersion, getBuildNumber, getDesktopBridge, getAndroidBridge, getPlatformLabel } from '../lib/platform.js';
 
 const STORAGE_SETTINGS_KEY = 'nexuscast_settings_v1';
@@ -37,9 +42,10 @@ export const DEFAULT_SETTINGS = {
   pushToTalk: false,
   pttKey: 'Space',
   defaultResolution: '1080p',
-  defaultFps: 60,
+  defaultFps: 30,
   defaultContentHint: 'motion',
   includeSystemAudio: true,
+  excludeDiscordAudio: true,
   soundEffects: true,
   customTurnUrl: '',
   customTurnUsername: '',
@@ -103,6 +109,7 @@ export function useNexusRoom() {
   const rtcRef = useRef(null);
   const micStreamRef = useRef(null);
   const screenStreamRef = useRef(null);
+  const filteredAudioStopRef = useRef(null);
   const cameraStreamRef = useRef(null);
   const localVadStopRef = useRef(null);
   const remoteAudioPlayersRef = useRef(new Map()); // peerId -> RemoteAudioPlayer
@@ -422,6 +429,9 @@ export function useNexusRoom() {
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
 
+    filteredAudioStopRef.current?.();
+    filteredAudioStopRef.current = null;
+
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current = null;
     setLocalScreenStream(null);
@@ -606,14 +616,15 @@ export function useNexusRoom() {
     };
   }, [room, toggleMic, toggleDeafen]);
 
-  // Start Screen Share (supports Windows Electron loopback, Android native MediaProjection, & Browser getDisplayMedia!)
+  // Start Screen Share (supports Windows Electron w/ Discord Audio Exclusion, Android MediaProjection, & Browser!)
   const startScreenShare = useCallback(
     async ({
       sourceId = null,
       sourceLabel = 'Tela',
       resolution = '1080p',
-      fps = 60,
+      fps = 30,
       includeAudio = true,
+      excludeDiscordAudio = true,
       contentHint = 'motion',
     } = {}) => {
       setErrorBanner(null);
@@ -628,11 +639,11 @@ export function useNexusRoom() {
       const androidBridge = getAndroidBridge();
       if (androidBridge?.startScreenShare) {
         try {
-          const targetFps = Math.min(30, Number(fps) || 20);
+          const targetFps = Math.min(24, Number(fps) || 15);
           const canvas = document.createElement('canvas');
           canvas.width = Math.min(1280, resDims.width);
           canvas.height = Math.min(720, resDims.height);
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { alpha: false });
           ctx.fillStyle = '#111214';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -646,7 +657,10 @@ export function useNexusRoom() {
           });
 
           window.__nexusOnAndroidScreenFrame = (b64, w, h) => {
-            if (decoding) return;
+            if (decoding) {
+              androidBridge.notifyFrameRendered?.();
+              return;
+            }
             decoding = true;
             img.onload = () => {
               if (w && h && (canvas.width !== w || canvas.height !== h)) {
@@ -655,9 +669,11 @@ export function useNexusRoom() {
               }
               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
               decoding = false;
+              androidBridge.notifyFrameRendered?.();
             };
             img.onerror = () => {
               decoding = false;
+              androidBridge.notifyFrameRendered?.();
             };
             img.src = 'data:image/jpeg;base64,' + b64;
           };
@@ -710,7 +726,7 @@ export function useNexusRoom() {
       const bridge = getDesktopBridge();
       if (androidBridge && !androidBridge.startScreenShare) {
         setErrorBanner(
-          'Seu App Android está na versão antiga (v1.0.0) sem captura de tela. Baixe e instale a nova versão do APK para transmitir a tela do tablet!'
+          'Seu App Android está na versão antiga sem captura de tela. Baixe e instale o novo APK para transmitir a tela do tablet!'
         );
         return { ok: false };
       }
@@ -721,24 +737,47 @@ export function useNexusRoom() {
         return { ok: false };
       }
 
-      // 3. Windows Electron or Desktop Browser
+      // 3. Windows Electron (with Discord-excluding WASAPI Process Loopback!) or Desktop Browser
       try {
+        filteredAudioStopRef.current?.();
+        filteredAudioStopRef.current = null;
+
+        const useFilteredAudio = Boolean(
+          bridge?.startFilteredAudio && includeAudio && excludeDiscordAudio
+        );
+
+        let filteredAudio = null;
+        if (useFilteredAudio) {
+          try {
+            filteredAudio = await createFilteredSystemAudioStream(bridge, {
+              excludeNames: 'Discord,DiscordPTB,DiscordCanary,Vesktop,TeamSpeak',
+            });
+          } catch (filterErr) {
+            console.warn('[Audio] Filtered WASAPI fallback to standard loopback:', filterErr.message);
+            filteredAudio = null;
+          }
+        }
+
+        const wantLoopbackFromDisplay = includeAudio && !filteredAudio;
+
         if (bridge?.selectScreenSource) {
-          // Tell Electron main process which source & whether to attach Windows WASAPI loopback audio!
-          await bridge.selectScreenSource({ sourceId, includeAudio });
+          await bridge.selectScreenSource({
+            sourceId,
+            includeAudio: wantLoopbackFromDisplay,
+          });
         }
 
         const videoConstraints = {
           width: { ideal: resDims.width, max: resDims.width },
           height: { ideal: resDims.height, max: resDims.height },
-          frameRate: { ideal: Number(fps) || 60, max: Number(fps) || 60 },
+          frameRate: { ideal: Number(fps) || 30, max: Number(fps) || 30 },
         };
 
         let displayStream;
         try {
           displayStream = await navigator.mediaDevices.getDisplayMedia({
             video: videoConstraints,
-            audio: includeAudio
+            audio: wantLoopbackFromDisplay
               ? {
                   echoCancellation: false,
                   noiseSuppression: false,
@@ -749,8 +788,7 @@ export function useNexusRoom() {
               : false,
           });
         } catch (audioErr) {
-          // If system audio loopback fails on a specific audio driver, retry smoothly with video only!
-          if (includeAudio && audioErr.name !== 'NotAllowedError' && audioErr.name !== 'AbortError') {
+          if (wantLoopbackFromDisplay && audioErr.name !== 'NotAllowedError' && audioErr.name !== 'AbortError') {
             if (bridge?.selectScreenSource) {
               await bridge.selectScreenSource({ sourceId, includeAudio: false });
             }
@@ -759,11 +797,17 @@ export function useNexusRoom() {
               audio: false,
             });
           } else {
+            filteredAudio?.stop();
             throw audioErr;
           }
         }
 
-        // Stop previous screen share if running
+        // Attach the Discord-free stereo audio track onto the screen stream!
+        if (filteredAudio?.track) {
+          displayStream.addTrack(filteredAudio.track);
+          filteredAudioStopRef.current = filteredAudio.stop;
+        }
+
         if (screenStreamRef.current) {
           screenStreamRef.current.getTracks().forEach((t) => t.stop());
         }
@@ -781,7 +825,7 @@ export function useNexusRoom() {
 
         await rtcRef.current?.setLocalStream('screen', displayStream, {
           resolution,
-          fps: Number(fps) || 60,
+          fps: Number(fps) || 30,
           contentHint,
         });
 
@@ -790,8 +834,9 @@ export function useNexusRoom() {
           screenSharing: true,
           screenInfo: {
             resolution,
-            fps: Number(fps) || 60,
+            fps: Number(fps) || 30,
             hasAudio,
+            discordExcluded: Boolean(filteredAudio?.track),
             label: sourceLabel || videoTrack?.label || 'Tela',
           },
         });
@@ -808,6 +853,8 @@ export function useNexusRoom() {
   );
 
   const stopScreenShare = useCallback(() => {
+    filteredAudioStopRef.current?.();
+    filteredAudioStopRef.current = null;
     const androidBridge = getAndroidBridge();
     if (androidBridge?.stopScreenShare) {
       try {

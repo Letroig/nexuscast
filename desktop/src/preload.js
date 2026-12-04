@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('nexusDesktop', {
   isElectron: true,
-  nativeBuild: 4,
+  nativeBuild: 5,
   platform: process.platform,
 
   // Window controls
@@ -14,6 +14,15 @@ contextBridge.exposeInMainWorld('nexusDesktop', {
   // Native Screen & Window Capture (with Windows WASAPI loopback audio)
   getScreenSources: () => ipcRenderer.invoke('screen:get-sources'),
   selectScreenSource: (opts) => ipcRenderer.invoke('screen:select-source', opts),
+
+  // Filtered Windows System Audio (excludes Discord voice call!)
+  startFilteredAudio: (opts) => ipcRenderer.invoke('audio:start-filtered', opts),
+  stopFilteredAudio: () => ipcRenderer.invoke('audio:stop-filtered'),
+  onFilteredAudioPcm: (callback) => {
+    const handler = (_ev, chunk) => callback(chunk);
+    ipcRenderer.on('audio:pcm', handler);
+    return () => ipcRenderer.removeListener('audio:pcm', handler);
+  },
 
   // Server URL & App Config (drives cloud auto-updates)
   getConfig: () => ipcRenderer.invoke('config:get'),

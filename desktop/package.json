@@ -1,6 +1,6 @@
 {
   "name": "nexuscast-desktop",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "author": "NexusCast",
   "description": "NexusCast Desktop — Compartilhamento de tela estilo Discord com áudio do sistema e atualização automática",
   "main": "src/main.js",
@@ -29,7 +29,11 @@
       "src/**/*",
       "build/icon.png",
       "build/icon.ico",
+      "native/NexusAudioHelper.exe",
       "config.json"
+    ],
+    "asarUnpack": [
+      "native/NexusAudioHelper.exe"
     ],
     "win": {
       "signAndEditExecutable": false,

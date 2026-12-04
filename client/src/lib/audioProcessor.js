@@ -54,15 +54,16 @@ export const sfx = {
 };
 
 /**
- * Monitors a MediaStream's audio level and calls `onSpeaking(bool, level)`
+ * Monitors a MediaStream's audio level and calls `onSpeaking(bool, level)`.
+ * Optimized to ~8Hz interval + 256 FFT size (8x lower CPU than 60fps rAF!).
  */
 export function createVoiceActivityMonitor(stream, onSpeaking, threshold = 0.022) {
   let stopped = false;
-  let rafId = null;
+  let timerId = null;
   let source = null;
   let analyser = null;
   let lastSpeaking = false;
-  let silenceFrames = 0;
+  let silenceTicks = 0;
 
   try {
     const ctx = getAudioContext();
@@ -72,48 +73,52 @@ export function createVoiceActivityMonitor(stream, onSpeaking, threshold = 0.022
 
     source = ctx.createMediaStreamSource(stream);
     analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.45;
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.4;
     source.connect(analyser);
 
     const data = new Float32Array(analyser.fftSize);
 
-    const tick = () => {
+    timerId = setInterval(() => {
       if (stopped) return;
+      const trackEnabled = stream.getAudioTracks().some((t) => t.enabled && t.readyState === 'live');
+      if (!trackEnabled) {
+        if (lastSpeaking) {
+          lastSpeaking = false;
+          onSpeaking(false, 0);
+        }
+        return;
+      }
+
       analyser.getFloatTimeDomainData(data);
       let sum = 0;
-      for (let i = 0; i < data.length; i++) {
+      for (let i = 0; i < data.length; i += 2) {
         sum += data[i] * data[i];
       }
-      const rms = Math.sqrt(sum / data.length);
-      const trackEnabled = stream.getAudioTracks().some((t) => t.enabled && t.readyState === 'live');
-      const isLoud = trackEnabled && rms > threshold;
+      const rms = Math.sqrt(sum / (data.length / 2));
+      const isLoud = rms > threshold;
 
       if (isLoud) {
-        silenceFrames = 0;
+        silenceTicks = 0;
         if (!lastSpeaking) {
           lastSpeaking = true;
           onSpeaking(true, rms);
         }
       } else {
-        silenceFrames++;
-        if (lastSpeaking && silenceFrames > 14) {
+        silenceTicks++;
+        if (lastSpeaking && silenceTicks > 3) {
           lastSpeaking = false;
           onSpeaking(false, 0);
         }
       }
-
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
+    }, 125);
   } catch {
     return () => {};
   }
 
   return () => {
     stopped = true;
-    if (rafId) cancelAnimationFrame(rafId);
+    if (timerId) clearInterval(timerId);
     try {
       source?.disconnect();
       analyser?.disconnect();
@@ -122,6 +127,118 @@ export function createVoiceActivityMonitor(stream, onSpeaking, threshold = 0.022
     }
     if (lastSpeaking) onSpeaking(false, 0);
   };
+}
+
+const PCM_WORKLET_CODE = `
+class NexusPcmPlayerProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.cap = 48000; // ~1s stereo ring buffer
+    this.left = new Float32Array(this.cap);
+    this.right = new Float32Array(this.cap);
+    this.readPos = 0;
+    this.writePos = 0;
+    this.avail = 0;
+
+    this.port.onmessage = (e) => {
+      const bytes = e.data;
+      if (!bytes || !bytes.buffer) return;
+      const view = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1);
+      const frames = view.length >> 1;
+      // Drop oldest frames if ring buffer overflows (prevents latency drift!)
+      if (this.avail + frames > this.cap) {
+        const drop = this.avail + frames - this.cap;
+        this.readPos = (this.readPos + drop) % this.cap;
+        this.avail -= drop;
+      }
+      for (let i = 0; i < frames; i++) {
+        this.left[this.writePos] = view[i * 2] / 32768.0;
+        this.right[this.writePos] = view[i * 2 + 1] / 32768.0;
+        this.writePos = (this.writePos + 1) % this.cap;
+      }
+      this.avail += frames;
+    };
+  }
+
+  process(_inputs, outputs) {
+    const out = outputs[0];
+    if (!out || out.length < 2) return true;
+    const outL = out[0];
+    const outR = out[1];
+    const n = outL.length;
+    for (let i = 0; i < n; i++) {
+      if (this.avail > 0) {
+        outL[i] = this.left[this.readPos];
+        outR[i] = this.right[this.readPos];
+        this.readPos = (this.readPos + 1) % this.cap;
+        this.avail--;
+      } else {
+        outL[i] = 0;
+        outR[i] = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('nexus-pcm-player', NexusPcmPlayerProcessor);
+`;
+
+/**
+ * Starts Windows WASAPI Process-Loopback audio via Electron (excluding Discord!)
+ * and turns the 48kHz stereo PCM stream into a crisp WebRTC MediaStreamTrack via AudioWorklet.
+ */
+export async function createFilteredSystemAudioStream(desktopBridge, opts = {}) {
+  const res = await desktopBridge.startFilteredAudio(opts);
+  if (!res?.ok) {
+    throw new Error(res?.reason || 'Filtered audio helper unavailable');
+  }
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx({ sampleRate: 48000, latencyHint: 'interactive' });
+  if (ctx.state === 'suspended') {
+    await ctx.resume();
+  }
+
+  const blob = new Blob([PCM_WORKLET_CODE], { type: 'application/javascript' });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    await ctx.audioWorklet.addModule(blobUrl);
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+
+  const worklet = new AudioWorkletNode(ctx, 'nexus-pcm-player', {
+    numberOfInputs: 0,
+    numberOfOutputs: 1,
+    outputChannelCount: [2],
+  });
+  const dest = ctx.createMediaStreamDestination();
+  dest.channelCount = 2;
+  worklet.connect(dest);
+
+  const unsub = desktopBridge.onFilteredAudioPcm((pcmBytes) => {
+    try {
+      worklet.port.postMessage(pcmBytes, [pcmBytes.buffer]);
+    } catch {
+      try {
+        worklet.port.postMessage(pcmBytes);
+      } catch {
+        // ignore if closing
+      }
+    }
+  });
+
+  const track = dest.stream.getAudioTracks()[0];
+
+  const stop = () => {
+    try { unsub?.(); } catch {}
+    try { desktopBridge.stopFilteredAudio?.(); } catch {}
+    try { worklet.disconnect(); } catch {}
+    try { track?.stop(); } catch {}
+    try { ctx.close(); } catch {}
+  };
+
+  return { track, stop, info: res.info };
 }
 
 /**

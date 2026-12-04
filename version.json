@@ -1,11 +1,11 @@
 {
-  "version": "1.2.1",
-  "buildNumber": 4,
-  "minDesktopNativeBuild": 4,
-  "minAndroidNativeBuild": 4,
+  "version": "1.3.0",
+  "buildNumber": 5,
+  "minDesktopNativeBuild": 5,
+  "minAndroidNativeBuild": 5,
   "windowsInstallerUrl": "https://github.com/Letroig/nexuscast/releases/latest",
   "androidApkUrl": "https://nexuscast.onrender.com/downloads/NexusCast-Android.apk",
-  "releasedAt": "2026-12-04T01:35:18.420Z",
-  "notes": "Corrigido botão de atualização no PC e Tablet, download direto do APK no servidor e publicação automática do .exe!",
+  "releasedAt": "2026-12-04T02:09:37.979Z",
+  "notes": "Filtro nativo de áudio (ignora call do Discord mantendo jogos e vídeos!) + grande otimização de CPU no PC e Tablet Android!",
   "forceReload": false
 }

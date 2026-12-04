@@ -108,7 +108,7 @@ export function StreamPlayer({
             AO VIVO
           </span>
         )}
-        <span className="px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md text-white text-xs font-semibold border border-white/10">
+        <span className="px-2.5 py-1 rounded-full bg-black/75 text-white text-xs font-semibold border border-white/10">
           {owner?.name || 'Usuário'} {isLocal ? '(Você)' : ''}
           {isScreen && screenInfo?.resolution ? (
             <span className="ml-1.5 text-[#949ba4] font-normal">
@@ -123,7 +123,7 @@ export function StreamPlayer({
         <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
           <button
             onClick={() => setShowStats((s) => !s)}
-            className="px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/10 text-[11px] font-medium text-[#dbdee1] hover:bg-black/85 transition flex items-center gap-1.5 cursor-pointer"
+            className="px-2.5 py-1 rounded-full bg-black/75 border border-white/10 text-[11px] font-medium text-[#dbdee1] hover:bg-black/90 transition flex items-center gap-1.5 cursor-pointer"
             title="Mostrar estatísticas técnicas"
           >
             <span
@@ -143,7 +143,7 @@ export function StreamPlayer({
 
       {/* Detailed Stats HUD */}
       {showStats && stats && (
-        <div className="absolute top-12 right-3 z-20 bg-[#1e1f22]/95 backdrop-blur-md border border-white/10 rounded-xl p-3 text-xs space-y-1 min-w-[200px] shadow-xl">
+        <div className="absolute top-12 right-3 z-20 bg-[#1e1f22]/95 border border-white/10 rounded-xl p-3 text-xs space-y-1 min-w-[200px] shadow-xl">
           <div className="font-bold text-white flex items-center gap-1.5 mb-1.5">
             <Activity className="w-3.5 h-3.5 text-[#5865f2]" />
             Diagnóstico da Transmissão
@@ -186,7 +186,7 @@ export function StreamPlayer({
         {/* Left: Volume for stream audio + Quick Emoji Bursts */}
         <div className="flex items-center gap-2">
           {hasAudio && (
-            <div className="flex items-center gap-1.5 bg-black/60 backdrop-blur-md px-2.5 py-1.5 rounded-lg border border-white/10">
+            <div className="flex items-center gap-1.5 bg-black/75 px-2.5 py-1.5 rounded-lg border border-white/10">
               <button
                 onClick={() => setMuted((m) => !m)}
                 className="text-white hover:text-[#5865f2] transition cursor-pointer"
@@ -216,7 +216,7 @@ export function StreamPlayer({
           )}
 
           {isScreen && onSendBurst && (
-            <div className="hidden md:flex items-center gap-0.5 bg-black/60 backdrop-blur-md px-1.5 py-1 rounded-lg border border-white/10">
+            <div className="hidden md:flex items-center gap-0.5 bg-black/75 px-1.5 py-1 rounded-lg border border-white/10">
               {QUICK_BURSTS.map((emoji) => (
                 <button
                   key={emoji}

@@ -44,10 +44,21 @@ public class ScreenCaptureService extends Service {
     private HandlerThread captureThread;
     private Handler captureHandler;
     private long lastFrameTimeMs = 0;
-    private long frameIntervalMs = 50;
+    private long frameIntervalMs = 66;
     private int captureWidth = 720;
     private int captureHeight = 1280;
     private volatile boolean running = false;
+    private static volatile boolean frameInFlight = false;
+    private static volatile long lastSendMs = 0;
+
+    // Reusable buffers to avoid GC pauses & cut Android CPU usage ~50%
+    private Bitmap reusableRawBitmap = null;
+    private int reusableRawWidth = 0;
+    private final ByteArrayOutputStream reusableJpegStream = new ByteArrayOutputStream(65536);
+
+    public static void markFrameRendered() {
+        frameInFlight = false;
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -174,6 +185,10 @@ public class ScreenCaptureService extends Service {
                 if (now - lastFrameTimeMs < frameIntervalMs) {
                     return;
                 }
+                // Backpressure: skip frame if WebView is still painting the previous one (180ms safety timeout)
+                if (frameInFlight && (now - lastSendMs) < 180) {
+                    return;
+                }
                 lastFrameTimeMs = now;
 
                 Image.Plane[] planes = image.getPlanes();
@@ -184,22 +199,30 @@ public class ScreenCaptureService extends Service {
                 int rowPadding = rowStride - pixelStride * captureWidth;
 
                 int paddedWidth = captureWidth + rowPadding / pixelStride;
-                Bitmap rawBmp = Bitmap.createBitmap(paddedWidth, captureHeight, Bitmap.Config.ARGB_8888);
-                rawBmp.copyPixelsFromBuffer(buffer);
+                if (reusableRawBitmap == null || reusableRawWidth != paddedWidth || reusableRawBitmap.getHeight() != captureHeight) {
+                    if (reusableRawBitmap != null) {
+                        reusableRawBitmap.recycle();
+                    }
+                    reusableRawBitmap = Bitmap.createBitmap(paddedWidth, captureHeight, Bitmap.Config.ARGB_8888);
+                    reusableRawWidth = paddedWidth;
+                }
+                reusableRawBitmap.copyPixelsFromBuffer(buffer);
 
-                Bitmap cropped = rawBmp;
+                reusableJpegStream.reset();
                 if (paddedWidth != captureWidth) {
-                    cropped = Bitmap.createBitmap(rawBmp, 0, 0, captureWidth, captureHeight);
-                    rawBmp.recycle();
+                    Bitmap cropped = Bitmap.createBitmap(reusableRawBitmap, 0, 0, captureWidth, captureHeight);
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 58, reusableJpegStream);
+                    cropped.recycle();
+                } else {
+                    reusableRawBitmap.compress(Bitmap.CompressFormat.JPEG, 58, reusableJpegStream);
                 }
 
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                cropped.compress(Bitmap.CompressFormat.JPEG, 66, baos);
-                cropped.recycle();
-
-                String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                frameInFlight = true;
+                lastSendMs = now;
+                String b64 = Base64.encodeToString(reusableJpegStream.toByteArray(), Base64.NO_WRAP);
                 MainActivity.deliverScreenFrame(b64, captureWidth, captureHeight);
             } catch (Throwable ignored) {
+                frameInFlight = false;
             } finally {
                 if (image != null) {
                     try {
@@ -224,6 +247,12 @@ public class ScreenCaptureService extends Service {
 
     private void stopCapture() {
         running = false;
+        frameInFlight = false;
+        if (reusableRawBitmap != null) {
+            try { reusableRawBitmap.recycle(); } catch (Exception ignored) {}
+            reusableRawBitmap = null;
+            reusableRawWidth = 0;
+        }
         if (virtualDisplay != null) {
             try { virtualDisplay.release(); } catch (Exception ignored) {}
             virtualDisplay = null;

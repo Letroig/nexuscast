@@ -76,10 +76,11 @@ export class WebRTCManager {
       screen: null,
       camera: null,
     };
-    this.screenQuality = { resolution: '1080p', fps: 60, contentHint: 'motion' };
+    this.screenQuality = { resolution: '1080p', fps: 30, contentHint: 'motion' };
     this.remoteStreamMeta = new Map(); // peerId -> { [streamId]: 'mic'|'screen'|'camera' }
 
-    this._statsTimer = setInterval(() => this._collectStats(), 2000);
+    // 4s telemetry interval -> cuts background stats CPU overhead in half
+    this._statsTimer = setInterval(() => this._collectStats(), 4000);
   }
 
   updateIceConfig(iceConfig) {

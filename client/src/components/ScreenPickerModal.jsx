@@ -22,7 +22,7 @@ const RESOLUTIONS = [
 ];
 
 const FPS_OPTIONS = [15, 30, 60];
-const ANDROID_FPS_OPTIONS = [15, 24, 30];
+const ANDROID_FPS_OPTIONS = [15, 20, 24];
 
 export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
   const electronMode = isElectron();
@@ -36,9 +36,12 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
   const [resolution, setResolution] = useState(
     androidAppMode ? '720p' : settings?.defaultResolution || '1080p'
   );
-  const [fps, setFps] = useState(androidAppMode ? 24 : settings?.defaultFps || 60);
+  const [fps, setFps] = useState(androidAppMode ? 15 : settings?.defaultFps || 30);
   const [includeAudio, setIncludeAudio] = useState(
     androidAppMode ? false : settings?.includeSystemAudio ?? true
+  );
+  const [excludeDiscordAudio, setExcludeDiscordAudio] = useState(
+    settings?.excludeDiscordAudio ?? true
   );
   const [contentHint, setContentHint] = useState(settings?.defaultContentHint || 'motion');
 
@@ -89,6 +92,7 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
       resolution,
       fps,
       includeAudio: androidAppMode ? false : includeAudio,
+      excludeDiscordAudio: electronMode && includeAudio ? excludeDiscordAudio : false,
       contentHint,
     });
     onClose();
@@ -319,45 +323,75 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                 </div>
               </div>
 
-              <div className="bg-[#1e1f22] p-4 rounded-xl border border-white/5 flex flex-col justify-between">
-                <div className="flex items-center justify-between">
+            <div className="bg-[#1e1f22] p-4 rounded-xl border border-white/5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#949ba4]">
+                    Áudio da Transmissão
+                  </div>
+                  <div className="text-xs text-[#dbdee1] mt-1">
+                    {electronMode
+                      ? 'Captura som de jogos, vídeos e apps do PC'
+                      : 'Marque "Compartilhar áudio" na janela do navegador'}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIncludeAudio(!includeAudio)}
+                  className={`w-12 h-7 rounded-full p-1 transition cursor-pointer shrink-0 ${
+                    includeAudio ? 'bg-[#23a55a]' : 'bg-[#4e5058]'
+                  }`}
+                >
+                  <div
+                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                      includeAudio ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {electronMode && includeAudio && (
+                <div className="flex items-center justify-between pt-2 border-t border-white/5 gap-2">
                   <div>
-                    <div className="text-xs font-bold uppercase tracking-wider text-[#949ba4]">
-                      Áudio da Transmissão
+                    <div className="text-xs font-semibold text-[#2dc770]">
+                      🔇 Ignorar call do Discord
                     </div>
-                    <div className="text-xs text-[#dbdee1] mt-1">
-                      {electronMode
-                        ? 'Captura áudio estéreo do PC/Jogo (Loopback Windows)'
-                        : 'Marque "Compartilhar áudio" na janela do navegador'}
+                    <div className="text-[11px] text-[#949ba4]">
+                      Não vaza a voz da call do Discord (mantém jogos e vídeos!)
                     </div>
                   </div>
                   <button
-                    onClick={() => setIncludeAudio(!includeAudio)}
-                    className={`w-12 h-7 rounded-full p-1 transition cursor-pointer shrink-0 ${
-                      includeAudio ? 'bg-[#23a55a]' : 'bg-[#4e5058]'
+                    onClick={() => setExcludeDiscordAudio(!excludeDiscordAudio)}
+                    className={`w-11 h-6 rounded-full p-0.5 transition cursor-pointer shrink-0 ${
+                      excludeDiscordAudio ? 'bg-[#5865f2]' : 'bg-[#4e5058]'
                     }`}
                   >
                     <div
                       className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                        includeAudio ? 'translate-x-5' : 'translate-x-0'
+                        excludeDiscordAudio ? 'translate-x-5' : 'translate-x-0'
                       }`}
                     />
                   </button>
                 </div>
-                <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#949ba4]">
-                  {includeAudio ? (
-                    <>
-                      <Volume2 className="w-3.5 h-3.5 text-[#2dc770]" />
-                      <span className="text-[#2dc770]">Áudio do sistema ativado (Opus Estéreo 128kbps)</span>
-                    </>
-                  ) : (
-                    <>
-                      <VolumeX className="w-3.5 h-3.5" />
-                      <span>Somente imagem (sem áudio do PC)</span>
-                    </>
-                  )}
-                </div>
+              )}
+
+              <div className="flex items-center gap-1.5 text-[11px] text-[#949ba4]">
+                {includeAudio ? (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-[#2dc770]" />
+                    <span className="text-[#2dc770]">
+                      {electronMode && excludeDiscordAudio
+                        ? 'Áudio filtrado ativo (sem Discord • Estéreo 48kHz)'
+                        : 'Áudio do sistema ativado (Opus Estéreo 128kbps)'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5" />
+                    <span>Somente imagem (economiza mais CPU)</span>
+                  </>
+                )}
               </div>
+            </div>
             </div>
           )}
         </div>

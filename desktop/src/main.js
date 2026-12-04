@@ -1,5 +1,6 @@
 const path = require('path');
 const fs = require('fs');
+const { spawn } = require('child_process');
 const {
   app,
   BrowserWindow,
@@ -14,6 +15,13 @@ const {
 } = require('electron');
 const { autoUpdater } = require('electron-updater');
 
+// Hardware GPU video encoding/decoding switches -> dramatically reduces CPU usage during screen share!
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('enable-accelerated-video-decode');
+app.commandLine.appendSwitch('enable-accelerated-video-encode');
+
 const isDevArg = process.argv.includes('--dev');
 const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_PATH = path.join(app.getPath('userData'), 'nexuscast-config.json');
@@ -22,6 +30,7 @@ let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let pendingScreenChoice = { sourceId: null, includeAudio: true };
+let audioHelperProc = null;
 
 // Prevent multiple instances
 const gotLock = app.requestSingleInstanceLock();
@@ -263,14 +272,14 @@ ipcMain.handle('screen:get-sources', async () => {
   try {
     sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],
-      thumbnailSize: { width: 320, height: 180 },
+      thumbnailSize: { width: 240, height: 135 },
       fetchWindowIcons: true,
     });
   } catch (err) {
     console.warn('[Screen] Retrying desktopCapturer without window icons:', err?.message);
     sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],
-      thumbnailSize: { width: 320, height: 180 },
+      thumbnailSize: { width: 240, height: 135 },
       fetchWindowIcons: false,
     });
   }
@@ -282,6 +291,103 @@ ipcMain.handle('screen:get-sources', async () => {
     thumbnail: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
     appIcon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
   }));
+});
+
+function stopFilteredAudioHelper() {
+  if (audioHelperProc) {
+    try {
+      audioHelperProc.kill();
+    } catch {
+      // ignore
+    }
+    audioHelperProc = null;
+  }
+}
+
+ipcMain.handle('audio:start-filtered', async (_ev, opts = {}) => {
+  stopFilteredAudioHelper();
+  if (process.platform !== 'win32') {
+    return { ok: false, reason: 'Windows only' };
+  }
+
+  const helperPath = path
+    .join(__dirname, '..', 'native', 'NexusAudioHelper.exe')
+    .replace('app.asar', 'app.asar.unpacked');
+
+  if (!fs.existsSync(helperPath)) {
+    return { ok: false, reason: 'Helper not found' };
+  }
+
+  const excludeNames =
+    opts.excludeNames || 'Discord,DiscordPTB,DiscordCanary,Vesktop,TeamSpeak';
+  const args = [
+    '--exclude-names',
+    excludeNames,
+    '--fallback-exclude-pid',
+    String(process.pid),
+  ];
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const proc = spawn(helperPath, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    audioHelperProc = proc;
+
+    // Buffer into crisp 20ms stereo 48kHz Int16 frames (960 frames * 4 bytes = 3840 bytes)
+    const FRAME_BYTES = 3840;
+    let pending = Buffer.alloc(0);
+
+    proc.stdout.on('data', (chunk) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+      while (pending.length >= FRAME_BYTES) {
+        const frame = new Uint8Array(
+          pending.buffer,
+          pending.byteOffset,
+          FRAME_BYTES
+        ).slice();
+        pending = pending.subarray(FRAME_BYTES);
+        mainWindow.webContents.send('audio:pcm', frame);
+      }
+    });
+
+    proc.stderr.on('data', (data) => {
+      const txt = data.toString();
+      if (!settled && txt.includes('READY')) {
+        settled = true;
+        resolve({ ok: true, info: txt.trim() });
+      }
+    });
+
+    proc.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        resolve({ ok: false, reason: err.message });
+      }
+    });
+
+    proc.on('exit', () => {
+      if (audioHelperProc === proc) audioHelperProc = null;
+      if (!settled) {
+        settled = true;
+        resolve({ ok: false, reason: 'Helper exited' });
+      }
+    });
+
+    setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve({ ok: Boolean(audioHelperProc) });
+      }
+    }, 1500);
+  });
+});
+
+ipcMain.handle('audio:stop-filtered', () => {
+  stopFilteredAudioHelper();
+  return { ok: true };
 });
 
 ipcMain.handle('screen:select-source', (_ev, opts) => {
@@ -353,6 +459,7 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  stopFilteredAudioHelper();
   globalShortcut.unregisterAll();
 });
 

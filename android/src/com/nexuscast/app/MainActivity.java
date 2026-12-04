@@ -142,12 +142,13 @@ public class MainActivity extends Activity {
         view.evaluateJavascript(
                 "window.nexusAndroid = {" +
                 "  isAndroidApp: true," +
-                "  nativeBuild: 4," +
+                "  nativeBuild: 5," +
                 "  getServerUrl: () => window.nexusAndroidBridge.getServerUrl()," +
                 "  setServerUrl: (u) => window.nexusAndroidBridge.setServerUrl(u)," +
                 "  clearCacheAndReload: () => window.nexusAndroidBridge.clearCacheAndReload()," +
-                "  startScreenShare: (w, h, fps) => window.nexusAndroidBridge.startScreenShare(w || 1280, h || 720, fps || 20)," +
+                "  startScreenShare: (w, h, fps) => window.nexusAndroidBridge.startScreenShare(w || 1280, h || 720, fps || 15)," +
                 "  stopScreenShare: () => window.nexusAndroidBridge.stopScreenShare()," +
+                "  notifyFrameRendered: () => window.nexusAndroidBridge.notifyFrameRendered()," +
                 "  openExternalUrl: (u) => window.nexusAndroidBridge.openExternalUrl(u)" +
                 "};",
                 null
@@ -399,6 +400,11 @@ public class MainActivity extends Activity {
                 svc.setAction(ScreenCaptureService.ACTION_STOP);
                 startService(svc);
             });
+        }
+
+        @JavascriptInterface
+        public void notifyFrameRendered() {
+            ScreenCaptureService.markFrameRendered();
         }
 
         @JavascriptInterface
