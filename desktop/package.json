@@ -55,7 +55,8 @@
       {
         "provider": "github",
         "owner": "Letroig",
-        "repo": "nexuscast"
+        "repo": "nexuscast",
+        "releaseType": "release"
       }
     ]
   }

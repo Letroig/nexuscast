@@ -18,12 +18,14 @@ jobs:
         with:
           node-version: 22
       - name: Install desktop dependencies
-        run: npm --prefix desktop install
+        working-directory: desktop
+        run: npm install
       - name: Build & Publish Windows Installer (.exe + latest.yml) to GitHub Releases
+        working-directory: desktop
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx --prefix desktop electron-builder --win nsis --x64 --publish always
+        run: npx electron-builder --win nsis --x64 --publish always
       - name: Attach Android APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
