@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: nexuscast
+    runtime: node
+    plan: free
+    buildCommand: npm run install:cloud && npm run build:client
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      - key: METERED_APP_NAME
+        sync: false
+      - key: METERED_API_KEY
+        sync: false

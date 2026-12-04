@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+:root {
+  --bg-darkest: #1e1f22;
+  --bg-sidebar: #2b2d31;
+  --bg-main: #313338;
+  --bg-elevated: #383a40;
+  --accent: #5865f2;
+  --accent-hover: #4752c4;
+  --green: #23a55a;
+  --red: #da373c;
+  --yellow: #f0b232;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-darkest);
+  color: #f2f3f5;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+/* Custom sleek Discord-style scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Electron frameless titlebar dragging */
+.electron-drag {
+  -webkit-app-region: drag;
+}
+.electron-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Speaking pulse ring */
+@keyframes speakingPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px #23a55a, 0 0 12px rgba(35, 165, 90, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 3px #2dc770, 0 0 20px rgba(45, 199, 112, 0.85);
+  }
+}
+
+.speaking-ring {
+  animation: speakingPulse 1.1s ease-in-out infinite;
+}
+
+/* Floating reaction bursts on stream */
+@keyframes floatBurst {
+  0% {
+    transform: translateY(0) scale(0.6);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-28px) scale(1.25);
+  }
+  100% {
+    transform: translateY(-220px) scale(0.95);
+    opacity: 0;
+  }
+}
+
+.animate-float-burst {
+  animation: floatBurst 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Range slider styling */
+input[type="range"] {
+  accent-color: #5865f2;
+}

@@ -1,0 +1,14 @@
+node_modules/
+client/dist/
+desktop/dist/
+android/build/
+android/*.jks
+releases/*.exe
+releases/*.apk
+server/public-downloads/*.exe
+server/public-downloads/*.blockmap
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,38 @@
+name: Build NexusCast Installers (Windows .exe + macOS .app/.dmg)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm --prefix desktop install
+      - run: npm --prefix desktop run build:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexusCast-Windows-EXE
+          path: desktop/dist/*.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm --prefix desktop install
+      - run: npx --prefix desktop electron-builder --mac dmg zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexusCast-macOS-APP
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip

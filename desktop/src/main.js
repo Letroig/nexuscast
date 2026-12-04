@@ -1,0 +1,351 @@
+const path = require('path');
+const fs = require('fs');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  desktopCapturer,
+  session,
+  Tray,
+  Menu,
+  nativeImage,
+  globalShortcut,
+  shell,
+} = require('electron');
+const { autoUpdater } = require('electron-updater');
+
+const isDevArg = process.argv.includes('--dev');
+const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config.json');
+const USER_CONFIG_PATH = path.join(app.getPath('userData'), 'nexuscast-config.json');
+
+let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let pendingScreenChoice = { sourceId: null, includeAudio: true };
+
+// Prevent multiple instances
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
+function readDefaultConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(DEFAULT_CONFIG_PATH, 'utf-8'));
+  } catch {
+    return { defaultServerUrl: 'http://localhost:3001' };
+  }
+}
+
+function readUserConfig() {
+  const defaults = readDefaultConfig();
+  try {
+    if (fs.existsSync(USER_CONFIG_PATH)) {
+      const saved = JSON.parse(fs.readFileSync(USER_CONFIG_PATH, 'utf-8'));
+      return {
+        serverUrl: saved.serverUrl || defaults.defaultServerUrl,
+      };
+    }
+  } catch {
+    // ignore corrupted user config
+  }
+  return { serverUrl: isDevArg ? 'http://localhost:5173' : defaults.defaultServerUrl };
+}
+
+function writeUserConfig(next) {
+  try {
+    fs.writeFileSync(USER_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('[Config] Failed to save:', err);
+  }
+}
+
+let currentConfig = readUserConfig();
+
+function getIconPath() {
+  const ico = path.join(__dirname, '..', 'build', 'icon.ico');
+  const png = path.join(__dirname, '..', 'build', 'icon.png');
+  if (fs.existsSync(ico)) return ico;
+  if (fs.existsSync(png)) return png;
+  return undefined;
+}
+
+function loadAppUrl() {
+  if (!mainWindow) return;
+  const target = (currentConfig.serverUrl || 'http://localhost:3001').replace(/\/+$/, '');
+  mainWindow
+    .loadURL(target, { extraHeaders: 'pragma: no-cache\nCache-Control: no-cache' })
+    .catch(() => {
+      mainWindow.loadFile(path.join(__dirname, 'offline.html'));
+    });
+}
+
+function setupDisplayMediaHandler() {
+  // Modern Electron screen + Windows WASAPI loopback audio capture!
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen', 'window'],
+        thumbnailSize: { width: 1, height: 1 },
+      });
+
+      let chosen = null;
+      if (pendingScreenChoice.sourceId) {
+        chosen = sources.find((s) => s.id === pendingScreenChoice.sourceId);
+      }
+      if (!chosen) {
+        chosen = sources[0];
+      }
+
+      if (!chosen) {
+        callback({});
+        return;
+      }
+
+      const grant = { video: chosen };
+      // On Windows, 'loopback' captures crisp stereo system/game audio!
+      if (pendingScreenChoice.includeAudio && process.platform === 'win32') {
+        grant.audio = 'loopback';
+      }
+
+      callback(grant);
+    } catch (err) {
+      console.error('[DisplayMedia] Error:', err);
+      callback({});
+    }
+  });
+}
+
+function setupAutoUpdater() {
+  if (isDevArg || !app.isPackaged) return;
+
+  try {
+    const base = (currentConfig.serverUrl || '').replace(/\/+$/, '');
+    if (base) {
+      autoUpdater.setFeedURL({
+        provider: 'generic',
+        url: `${base}/updates`,
+      });
+    }
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+
+    const sendStatus = (payload) => {
+      mainWindow?.webContents?.send('updater:status', payload);
+    };
+
+    autoUpdater.on('checking-for-update', () => sendStatus({ state: 'checking' }));
+    autoUpdater.on('update-available', (info) =>
+      sendStatus({ state: 'available', version: info.version })
+    );
+    autoUpdater.on('download-progress', (prog) =>
+      sendStatus({ state: 'downloading', percent: prog.percent })
+    );
+    autoUpdater.on('update-downloaded', (info) =>
+      sendStatus({ state: 'downloaded', version: info.version })
+    );
+    autoUpdater.on('error', () => {
+      // Silently ignore if no native binary is hosted on /updates yet (live UI updates still work!)
+    });
+
+    autoUpdater.checkForUpdates().catch(() => {});
+    setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 30 * 60 * 1000);
+  } catch {
+    // ignore
+  }
+}
+
+function createTray() {
+  const iconPath = getIconPath();
+  if (!iconPath) return;
+  try {
+    const img = nativeImage.createFromPath(iconPath);
+    tray = new Tray(img.isEmpty() ? undefined : img);
+    tray.setToolTip('NexusCast — Tela & Voz');
+    const menu = Menu.buildFromTemplate([
+      {
+        label: 'Abrir NexusCast',
+        click: () => {
+          mainWindow?.show();
+          mainWindow?.focus();
+        },
+      },
+      {
+        label: 'Buscar Atualização',
+        click: () => {
+          mainWindow?.show();
+          loadAppUrl();
+          if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Sair do NexusCast',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(menu);
+    tray.on('double-click', () => {
+      mainWindow?.show();
+      mainWindow?.focus();
+    });
+  } catch {
+    // ignore tray failure on headless environments
+  }
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 920,
+    minHeight: 600,
+    frame: false,
+    backgroundColor: '#1e1f22',
+    icon: getIconPath(),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false, // Keep 60fps screen share smooth even when minimized!
+    },
+  });
+
+  // Open external links in default system browser
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_ev, errorCode) => {
+    // Ignore aborted navigations (-3)
+    if (errorCode === -3) return;
+    mainWindow.loadFile(path.join(__dirname, 'offline.html'));
+  });
+
+  mainWindow.on('maximize', () => mainWindow.webContents.send('win:state', { maximized: true }));
+  mainWindow.on('unmaximize', () => mainWindow.webContents.send('win:state', { maximized: false }));
+
+  mainWindow.on('close', (e) => {
+    if (!isQuitting && tray) {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
+  loadAppUrl();
+}
+
+// ============================================================
+// IPC HANDLERS
+// ============================================================
+
+ipcMain.on('win:minimize', () => mainWindow?.minimize());
+ipcMain.on('win:maximize', () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+});
+ipcMain.on('win:close', () => mainWindow?.close());
+ipcMain.on('app:reload', () => loadAppUrl());
+
+ipcMain.handle('screen:get-sources', async () => {
+  const sources = await desktopCapturer.getSources({
+    types: ['screen', 'window'],
+    thumbnailSize: { width: 320, height: 180 },
+    fetchWindowIcons: true,
+  });
+
+  return sources.map((s) => ({
+    id: s.id,
+    name: s.name,
+    kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+    thumbnail: s.thumbnail?.isEmpty() ? null : s.thumbnail.toDataURL(),
+    appIcon: s.appIcon?.isEmpty() ? null : s.appIcon.toDataURL(),
+  }));
+});
+
+ipcMain.handle('screen:select-source', (_ev, opts) => {
+  pendingScreenChoice = {
+    sourceId: opts?.sourceId || null,
+    includeAudio: Boolean(opts?.includeAudio ?? true),
+  };
+  return { ok: true };
+});
+
+ipcMain.handle('config:get', () => currentConfig);
+
+ipcMain.handle('config:set-server-url', (_ev, rawUrl) => {
+  let cleaned = String(rawUrl || '').trim();
+  if (!cleaned) return { ok: false };
+  if (!/^https?:\/\//i.test(cleaned)) {
+    cleaned = `https://${cleaned}`;
+  }
+  cleaned = cleaned.replace(/\/+$/, '');
+  currentConfig = { ...currentConfig, serverUrl: cleaned };
+  writeUserConfig(currentConfig);
+  loadAppUrl();
+  setupAutoUpdater();
+  return { ok: true, serverUrl: cleaned };
+});
+
+ipcMain.on('updater:check', () => {
+  if (app.isPackaged) {
+    autoUpdater.checkForUpdates().catch(() => {});
+  }
+});
+
+ipcMain.on('updater:install', () => {
+  isQuitting = true;
+  autoUpdater.quitAndInstall();
+});
+
+// ============================================================
+// APP LIFECYCLE
+// ============================================================
+
+app.whenReady().then(() => {
+  // Grant mic/cam/screen permissions smoothly for the configured NexusCast origin
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    const allowed = ['media', 'display-capture', 'mediaKeySystem', 'notifications', 'clipboard-read', 'clipboard-sanitized-write'];
+    callback(allowed.includes(permission));
+  });
+
+  setupDisplayMediaHandler();
+  createWindow();
+  createTray();
+  setupAutoUpdater();
+
+  // Global hotkeys (work even inside fullscreen games!)
+  try {
+    globalShortcut.register('CommandOrControl+Shift+M', () => {
+      mainWindow?.webContents?.send('hotkey:triggered', 'toggle-mic');
+    });
+    globalShortcut.register('CommandOrControl+Shift+D', () => {
+      mainWindow?.webContents?.send('hotkey:triggered', 'toggle-deafen');
+    });
+  } catch {
+    // ignore if hotkey taken by another app
+  }
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

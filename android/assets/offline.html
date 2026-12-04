@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>NexusCast — Conectar ao Servidor</title>
+    <style>
+      * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+      body {
+        margin: 0; min-height: 100vh; background: #1e1f22; color: #f2f3f5;
+        display: flex; align-items: center; justify-content: center; padding: 20px;
+      }
+      .card {
+        width: 100%; max-width: 420px; background: #2b2d31;
+        border: 1px solid rgba(255,255,255,0.08); border-radius: 20px;
+        padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+      }
+      .logo {
+        width: 48px; height: 48px; border-radius: 14px; margin-bottom: 14px;
+        background: linear-gradient(135deg, #5865f2, #7c3aed, #ec4899);
+        display: flex; align-items: center; justify-content: center;
+        font-size: 24px; font-weight: 800; color: #fff;
+      }
+      h1 { margin: 0 0 8px; font-size: 20px; }
+      p { margin: 0 0 18px; font-size: 13px; color: #949ba4; line-height: 1.5; }
+      label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #b5bac1; margin-bottom: 6px; font-weight: 700; }
+      input {
+        width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14);
+        background: #1e1f22; color: #fff; font-size: 14px; outline: none; margin-bottom: 14px;
+      }
+      input:focus { border-color: #5865f2; }
+      .row { display: flex; gap: 10px; }
+      button {
+        flex: 1; padding: 12px 14px; border-radius: 12px; border: none; font-weight: 700;
+        font-size: 14px; cursor: pointer;
+      }
+      .primary { background: #5865f2; color: #fff; }
+      .secondary { background: #383a40; color: #dbdee1; }
+      .status { margin-top: 12px; font-size: 12px; color: #2dc770; min-height: 16px; }
+      .hint { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 11px; color: #949ba4; line-height: 1.45; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="logo">N</div>
+      <h1>Conectar ao Servidor NexusCast</h1>
+      <p>
+        Cole abaixo o endereço do seu servidor NexusCast (na nuvem 24h ou o IP do PC na sua rede Wi-Fi).
+      </p>
+      <label>Endereço do Servidor</label>
+      <input id="urlInput" type="url" placeholder="https://seu-nexuscast.onrender.com" />
+      <div class="row">
+        <button class="secondary" id="retryBtn">Tentar Novamente</button>
+        <button class="primary" id="saveBtn">Conectar</button>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="hint">
+        Dica: na mesma rede Wi-Fi do PC, use <code>http://IP-DO-SEU-PC:3001</code>.<br/>
+        Para amigos em redes diferentes, use seu link <code>https://...onrender.com</code>.
+      </div>
+    </div>
+    <script>
+      const input = document.getElementById('urlInput');
+      const status = document.getElementById('status');
+      try {
+        if (window.nexusAndroidBridge) {
+          input.value = window.nexusAndroidBridge.getServerUrl() || '';
+        }
+      } catch (e) {}
+      document.getElementById('retryBtn').onclick = () => {
+        status.textContent = 'Reconectando...';
+        window.nexusAndroidBridge?.clearCacheAndReload();
+      };
+      document.getElementById('saveBtn').onclick = () => {
+        const v = input.value.trim();
+        if (!v) return;
+        status.textContent = 'Conectando ao servidor...';
+        window.nexusAndroidBridge?.setServerUrl(v);
+      };
+    </script>
+  </body>
+</html>
