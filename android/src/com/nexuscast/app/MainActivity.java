@@ -11,6 +11,7 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -25,7 +26,12 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,6 +41,9 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMISSIONS = 1001;
     private static final int REQ_FILE_CHOOSER = 1002;
     private static final int REQ_SCREEN_CAPTURE = 1003;
+    private static final int REQ_INSTALL_UNKNOWN = 1004;
+
+    private boolean pendingInstallAfterPermission = false;
 
     private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
@@ -142,13 +151,14 @@ public class MainActivity extends Activity {
         view.evaluateJavascript(
                 "window.nexusAndroid = {" +
                 "  isAndroidApp: true," +
-                "  nativeBuild: 5," +
+                "  nativeBuild: 6," +
                 "  getServerUrl: () => window.nexusAndroidBridge.getServerUrl()," +
                 "  setServerUrl: (u) => window.nexusAndroidBridge.setServerUrl(u)," +
                 "  clearCacheAndReload: () => window.nexusAndroidBridge.clearCacheAndReload()," +
                 "  startScreenShare: (w, h, fps) => window.nexusAndroidBridge.startScreenShare(w || 1280, h || 720, fps || 15)," +
                 "  stopScreenShare: () => window.nexusAndroidBridge.stopScreenShare()," +
                 "  notifyFrameRendered: () => window.nexusAndroidBridge.notifyFrameRendered()," +
+                "  downloadAndInstallApk: (u) => window.nexusAndroidBridge.downloadAndInstallApk(u)," +
                 "  openExternalUrl: (u) => window.nexusAndroidBridge.openExternalUrl(u)" +
                 "};",
                 null
@@ -321,6 +331,13 @@ public class MainActivity extends Activity {
             filePathCallback = null;
             return;
         }
+        if (requestCode == REQ_INSTALL_UNKNOWN) {
+            if (pendingInstallAfterPermission) {
+                pendingInstallAfterPermission = false;
+                launchApkInstaller();
+            }
+            return;
+        }
         if (requestCode == REQ_SCREEN_CAPTURE) {
             if (resultCode == RESULT_OK && data != null) {
                 Intent svc = new Intent(this, ScreenCaptureService.class);
@@ -339,6 +356,37 @@ public class MainActivity extends Activity {
                 notifyScreenDenied("Permissão de compartilhamento de tela cancelada.");
             }
         }
+    }
+
+    private void notifyAndroidUpdateProgress(final int pct, final String error) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String errJs = error == null ? "null" : ("'" + error.replace("'", "\\'") + "'");
+            webView.evaluateJavascript(
+                    "window.__nexusOnAndroidUpdateProgress && window.__nexusOnAndroidUpdateProgress(" + pct + "," + errJs + ");",
+                    null
+            );
+        });
+    }
+
+    private void launchApkInstaller() {
+        runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                    pendingInstallAfterPermission = true;
+                    Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                    startActivityForResult(permIntent, REQ_INSTALL_UNKNOWN);
+                    return;
+                }
+                Uri apkUri = Uri.parse("content://" + ApkFileProvider.AUTHORITY + "/" + ApkFileProvider.UPDATE_FILE_NAME);
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(installIntent);
+            } catch (Exception e) {
+                notifyAndroidUpdateProgress(-1, "Erro ao abrir instalador: " + e.getMessage());
+            }
+        });
     }
 
     @Override
@@ -405,6 +453,55 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void notifyFrameRendered() {
             ScreenCaptureService.markFrameRendered();
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallApk(final String apkUrl) {
+            new Thread(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    notifyAndroidUpdateProgress(5, null);
+                    String currentUrl = apkUrl;
+                    for (int redirects = 0; redirects < 5; redirects++) {
+                        conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(30000);
+                        int code = conn.getResponseCode();
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            currentUrl = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            continue;
+                        }
+                        break;
+                    }
+                    if (conn == null || conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
+                        notifyAndroidUpdateProgress(-1, "Servidor retornou erro ao baixar APK.");
+                        return;
+                    }
+                    int total = conn.getContentLength();
+                    File outFile = new File(getCacheDir(), ApkFileProvider.UPDATE_FILE_NAME);
+                    try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(outFile)) {
+                        byte[] buf = new byte[8192];
+                        int read;
+                        long downloaded = 0;
+                        while ((read = in.read(buf)) != -1) {
+                            out.write(buf, 0, read);
+                            downloaded += read;
+                            if (total > 0) {
+                                int pct = (int) Math.min(99, (downloaded * 100L) / total);
+                                notifyAndroidUpdateProgress(pct, null);
+                            }
+                        }
+                    }
+                    notifyAndroidUpdateProgress(100, null);
+                    launchApkInstaller();
+                } catch (Exception e) {
+                    notifyAndroidUpdateProgress(-1, "Erro no download: " + e.getMessage());
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }).start();
         }
 
         @JavascriptInterface

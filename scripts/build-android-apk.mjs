@@ -102,6 +102,7 @@ run(JAVAC, [
   '-d',
   path.join(BUILD_DIR, 'obj'),
   path.join(BUILD_DIR, 'gen', 'com', 'nexuscast', 'app', 'R.java'),
+  path.join(ANDROID_DIR, 'src', 'com', 'nexuscast', 'app', 'ApkFileProvider.java'),
   path.join(ANDROID_DIR, 'src', 'com', 'nexuscast', 'app', 'MainActivity.java'),
   path.join(ANDROID_DIR, 'src', 'com', 'nexuscast', 'app', 'ScreenCaptureService.java'),
 ]);

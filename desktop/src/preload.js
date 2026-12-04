@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('nexusDesktop', {
   isElectron: true,
-  nativeBuild: 5,
+  nativeBuild: 6,
   platform: process.platform,
 
   // Window controls
@@ -28,8 +28,9 @@ contextBridge.exposeInMainWorld('nexusDesktop', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   setServerUrl: (url) => ipcRenderer.invoke('config:set-server-url', url),
 
-  // Native Electron Auto-Updater
+  // Native Electron In-Place Auto-Updater (downloads & installs silently over current .exe!)
   checkForNativeUpdate: () => ipcRenderer.send('updater:check'),
+  startNativeUpdate: () => ipcRenderer.invoke('updater:start-download'),
   installNativeUpdate: () => ipcRenderer.send('updater:install'),
 
   onUpdateStatus: (callback) => {

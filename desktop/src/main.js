@@ -133,8 +133,17 @@ function setupDisplayMediaHandler() {
   });
 }
 
+let autoUpdaterReady = false;
+let nativeUpdateDownloaded = false;
+let nativeUpdateAutoInstall = false;
+
+function sendUpdateStatus(payload) {
+  mainWindow?.webContents?.send('updater:status', payload);
+}
+
 function setupAutoUpdater() {
-  if (isDevArg || !app.isPackaged) return;
+  if (isDevArg || !app.isPackaged || autoUpdaterReady) return;
+  autoUpdaterReady = true;
 
   try {
     autoUpdater.setFeedURL({
@@ -144,27 +153,45 @@ function setupAutoUpdater() {
     });
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.allowDowngrade = false;
 
-    const sendStatus = (payload) => {
-      mainWindow?.webContents?.send('updater:status', payload);
-    };
-
-    autoUpdater.on('checking-for-update', () => sendStatus({ state: 'checking' }));
+    autoUpdater.on('checking-for-update', () => sendUpdateStatus({ state: 'checking' }));
     autoUpdater.on('update-available', (info) =>
-      sendStatus({ state: 'available', version: info.version })
+      sendUpdateStatus({ state: 'downloading', version: info.version, percent: 1 })
     );
+    autoUpdater.on('update-not-available', () => {
+      nativeUpdateAutoInstall = false;
+      sendUpdateStatus({ state: 'up-to-date' });
+    });
     autoUpdater.on('download-progress', (prog) =>
-      sendStatus({ state: 'downloading', percent: prog.percent })
+      sendUpdateStatus({
+        state: 'downloading',
+        percent: Math.max(1, Math.round(prog.percent || 0)),
+        bytesPerSecond: prog.bytesPerSecond || 0,
+      })
     );
-    autoUpdater.on('update-downloaded', (info) =>
-      sendStatus({ state: 'downloaded', version: info.version })
-    );
-    autoUpdater.on('error', () => {
-      // Silently ignore if no native binary is hosted on /updates yet (live UI updates still work!)
+    autoUpdater.on('update-downloaded', (info) => {
+      nativeUpdateDownloaded = true;
+      sendUpdateStatus({ state: 'downloaded', version: info.version });
+      // If user already clicked "Atualizar Agora", install silently over current .exe & relaunch!
+      if (nativeUpdateAutoInstall) {
+        setTimeout(() => {
+          isQuitting = true;
+          autoUpdater.quitAndInstall(true, true);
+        }, 400);
+      }
+    });
+    autoUpdater.on('error', (err) => {
+      nativeUpdateAutoInstall = false;
+      sendUpdateStatus({
+        state: 'error',
+        message: err?.message || 'Erro ao baixar atualização.',
+      });
     });
 
+    // Silently check & pre-download in background on startup and every 20 min
     autoUpdater.checkForUpdates().catch(() => {});
-    setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 30 * 60 * 1000);
+    setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 20 * 60 * 1000);
   } catch {
     // ignore
   }
@@ -420,9 +447,35 @@ ipcMain.on('updater:check', () => {
   }
 });
 
+ipcMain.handle('updater:start-download', async () => {
+  if (!app.isPackaged) {
+    return { ok: false, reason: 'dev-mode' };
+  }
+  if (nativeUpdateDownloaded) {
+    isQuitting = true;
+    autoUpdater.quitAndInstall(true, true);
+    return { ok: true, installing: true };
+  }
+  try {
+    nativeUpdateAutoInstall = true;
+    sendUpdateStatus({ state: 'checking' });
+    const result = await autoUpdater.checkForUpdates();
+    if (!result || !result.updateInfo) {
+      nativeUpdateAutoInstall = false;
+      return { ok: false, reason: 'no-update-found' };
+    }
+    return { ok: true, version: result.updateInfo.version };
+  } catch (err) {
+    nativeUpdateAutoInstall = false;
+    sendUpdateStatus({ state: 'error', message: err?.message || 'Falha ao buscar atualização.' });
+    return { ok: false, reason: err?.message || 'error' };
+  }
+});
+
 ipcMain.on('updater:install', () => {
   isQuitting = true;
-  autoUpdater.quitAndInstall();
+  // (isSilent=true, isForceRunAfter=true) -> updates silently over current .exe and reopens automatically!
+  autoUpdater.quitAndInstall(true, true);
 });
 
 // ============================================================
