@@ -27,6 +27,7 @@ const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_PATH = path.join(app.getPath('userData'), 'nexuscast-config.json');
 
 let mainWindow = null;
+let splashWindow = null;
 let tray = null;
 let isQuitting = false;
 let pendingScreenChoice = { sourceId: null, includeAudio: true };
@@ -136,9 +137,54 @@ function setupDisplayMediaHandler() {
 let autoUpdaterReady = false;
 let nativeUpdateDownloaded = false;
 let nativeUpdateAutoInstall = false;
+let startupSplashActive = false;
+
+function updateSplash(status, sub = '', pct = -1) {
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  const s1 = JSON.stringify(status || '');
+  const s2 = JSON.stringify(sub || '');
+  const v = JSON.stringify(app.getVersion());
+  splashWindow.webContents
+    .executeJavaScript(`window.__setSplashState && window.__setSplashState(${s1}, ${s2}, ${pct}, ${v});`)
+    .catch(() => {});
+}
 
 function sendUpdateStatus(payload) {
   mainWindow?.webContents?.send('updater:status', payload);
+}
+
+function closeSplashAndShowMain() {
+  startupSplashActive = false;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.close();
+    splashWindow = null;
+  }
+}
+
+function createSplashWindow() {
+  splashWindow = new BrowserWindow({
+    width: 320,
+    height: 360,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    icon: getIconPath(),
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  splashWindow.loadFile(path.join(__dirname, 'splash.html'));
+  splashWindow.webContents.once('did-finish-load', () => {
+    updateSplash('Verificando atualizações...', 'Sincronizando com o servidor', -1);
+  });
 }
 
 function setupAutoUpdater() {
@@ -155,45 +201,81 @@ function setupAutoUpdater() {
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.allowDowngrade = false;
 
-    autoUpdater.on('checking-for-update', () => sendUpdateStatus({ state: 'checking' }));
-    autoUpdater.on('update-available', (info) =>
-      sendUpdateStatus({ state: 'downloading', version: info.version, percent: 1 })
-    );
+    autoUpdater.on('checking-for-update', () => {
+      sendUpdateStatus({ state: 'checking' });
+      if (startupSplashActive) {
+        updateSplash('Verificando atualizações...', 'Consultando última versão...', -1);
+      }
+    });
+
+    autoUpdater.on('update-available', (info) => {
+      sendUpdateStatus({ state: 'downloading', version: info.version, percent: 1 });
+      if (startupSplashActive) {
+        nativeUpdateAutoInstall = true;
+        updateSplash(
+          `Atualizando para v${info.version}...`,
+          'Baixando atualização automática...',
+          3
+        );
+      }
+    });
+
     autoUpdater.on('update-not-available', () => {
       nativeUpdateAutoInstall = false;
       sendUpdateStatus({ state: 'up-to-date' });
+      if (startupSplashActive) {
+        updateSplash('Tudo atualizado!', 'Abrindo NexusCast...', 100);
+        setTimeout(closeSplashAndShowMain, 350);
+      }
     });
-    autoUpdater.on('download-progress', (prog) =>
+
+    autoUpdater.on('download-progress', (prog) => {
+      const pct = Math.max(1, Math.round(prog.percent || 0));
       sendUpdateStatus({
         state: 'downloading',
-        percent: Math.max(1, Math.round(prog.percent || 0)),
+        percent: pct,
         bytesPerSecond: prog.bytesPerSecond || 0,
-      })
-    );
+      });
+      if (startupSplashActive) {
+        const mbps = prog.bytesPerSecond
+          ? `${(prog.bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`
+          : '';
+        updateSplash(`Baixando atualização... ${pct}%`, mbps || 'Atualizando por cima do app...', pct);
+      }
+    });
+
     autoUpdater.on('update-downloaded', (info) => {
       nativeUpdateDownloaded = true;
       sendUpdateStatus({ state: 'downloaded', version: info.version });
-      // If user already clicked "Atualizar Agora", install silently over current .exe & relaunch!
-      if (nativeUpdateAutoInstall) {
+      if (startupSplashActive || nativeUpdateAutoInstall) {
+        if (startupSplashActive) {
+          updateSplash(`Instalando v${info.version}...`, 'Reabrindo automaticamente...', 100);
+        }
         setTimeout(() => {
           isQuitting = true;
           autoUpdater.quitAndInstall(true, true);
-        }, 400);
+        }, 500);
       }
     });
+
     autoUpdater.on('error', (err) => {
       nativeUpdateAutoInstall = false;
       sendUpdateStatus({
         state: 'error',
         message: err?.message || 'Erro ao baixar atualização.',
       });
+      if (startupSplashActive) {
+        closeSplashAndShowMain();
+      }
     });
 
-    // Silently check & pre-download in background on startup and every 20 min
-    autoUpdater.checkForUpdates().catch(() => {});
-    setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 20 * 60 * 1000);
+    // Check immediately on startup (Discord-style splash!) and every 5 min while open!
+    autoUpdater.checkForUpdates().catch(() => {
+      if (startupSplashActive) closeSplashAndShowMain();
+    });
+    setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 5 * 60 * 1000);
   } catch {
-    // ignore
+    if (startupSplashActive) closeSplashAndShowMain();
   }
 }
 
@@ -239,12 +321,13 @@ function createTray() {
   }
 }
 
-function createWindow() {
+function createWindow(showImmediately = true) {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 920,
     minHeight: 600,
+    show: showImmediately,
     frame: false,
     backgroundColor: '#1e1f22',
     icon: getIconPath(),
@@ -499,7 +582,22 @@ app.whenReady().then(() => {
   });
 
   setupDisplayMediaHandler();
-  createWindow();
+
+  const useSplash = app.isPackaged && !isDevArg;
+  if (useSplash) {
+    startupSplashActive = true;
+    createSplashWindow();
+    createWindow(false);
+    // Safety fallback: if GitHub check takes > 6s without finding an update, open main window cleanly
+    setTimeout(() => {
+      if (startupSplashActive && !nativeUpdateAutoInstall) {
+        closeSplashAndShowMain();
+      }
+    }, 6000);
+  } else {
+    createWindow(true);
+  }
+
   createTray();
   setupAutoUpdater();
 

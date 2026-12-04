@@ -1,11 +1,11 @@
 {
-  "version": "1.4.2",
-  "buildNumber": 8,
-  "minDesktopNativeBuild": 8,
+  "version": "1.5.0",
+  "buildNumber": 9,
+  "minDesktopNativeBuild": 9,
   "minAndroidNativeBuild": 6,
   "windowsInstallerUrl": "https://github.com/Letroig/nexuscast/releases/latest",
   "androidApkUrl": "https://nexuscast.onrender.com/downloads/NexusCast-Android.apk",
-  "releasedAt": "2026-12-04T04:09:02.122Z",
-  "notes": "Áudio liso sem cortadas (timer 1ms + buffer anti-stutter 60ms + thread separada) e captura exclusiva do áudio da janela/jogo escolhido!",
+  "releasedAt": "2026-12-04T17:03:07.880Z",
+  "notes": "Tela inicial estilo Discord que verifica e atualiza o PC automaticamente ao abrir + atualização simultânea em tempo real no PC, Web e Android!",
   "forceReload": false
 }

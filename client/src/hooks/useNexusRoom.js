@@ -218,6 +218,10 @@ export function useNexusRoom() {
         (info.version && info.version !== localVer)
       ) {
         setUpdateAvailable(info);
+        // Immediately trigger background .exe download on Windows PC simultaneously!
+        if (desktopOutdated && desktopBridge?.checkForNativeUpdate) {
+          desktopBridge.checkForNativeUpdate();
+        }
       }
     };
 

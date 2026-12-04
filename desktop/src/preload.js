@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('nexusDesktop', {
   isElectron: true,
-  nativeBuild: 8,
+  nativeBuild: 9,
   platform: process.platform,
 
   // Window controls

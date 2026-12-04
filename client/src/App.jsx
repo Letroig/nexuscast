@@ -30,6 +30,7 @@ export function App() {
       <UpdateBanner
         updateAvailable={nexus.updateAvailable}
         desktopUpdateStatus={nexus.desktopUpdateStatus}
+        inRoom={Boolean(nexus.room)}
         onApplyUpdate={nexus.applyLiveUpdate}
       />
 

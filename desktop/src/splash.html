@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NexusCast — Atualizando</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+      html, body {
+        width: 100%; height: 100%; overflow: hidden;
+        background: transparent;
+      }
+      .shell {
+        width: 100%; height: 100%;
+        background: radial-gradient(circle at top, rgba(88, 101, 242, 0.25), transparent 60%), #1e1f22;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 20px;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 28px 24px;
+        text-align: center;
+        color: #f2f3f5;
+        -webkit-app-region: drag;
+      }
+      .logo-wrap {
+        width: 76px; height: 76px; border-radius: 22px;
+        background: linear-gradient(135deg, #5865f2, #7c3aed, #ec4899);
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 12px 35px rgba(88, 101, 242, 0.45);
+        animation: pulseGlow 1.8s ease-in-out infinite;
+        margin-bottom: 18px;
+      }
+      @keyframes pulseGlow {
+        0%, 100% { transform: scale(1); box-shadow: 0 12px 35px rgba(88, 101, 242, 0.42); }
+        50% { transform: scale(1.05); box-shadow: 0 14px 44px rgba(124, 58, 237, 0.72); }
+      }
+      .logo-wrap svg { width: 42px; height: 42px; color: #fff; }
+      h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; }
+      .ver {
+        font-size: 11px; color: #949ba4; background: rgba(255,255,255,0.06);
+        padding: 3px 10px; border-radius: 999px; margin-bottom: 22px;
+      }
+      .status {
+        font-size: 13px; color: #dbdee1; font-weight: 600; min-height: 20px; margin-bottom: 12px;
+      }
+      .bar-bg {
+        width: 100%; height: 6px; border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08); overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%; width: 30%; border-radius: 999px;
+        background: linear-gradient(90deg, #5865f2, #23a55a);
+        transition: width 0.2s ease;
+      }
+      .bar-fill.indeterminate {
+        width: 42%;
+        animation: slideIndet 1.2s ease-in-out infinite;
+      }
+      @keyframes slideIndet {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+      }
+      .sub {
+        margin-top: 10px; font-size: 11px; color: #949ba4; min-height: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="logo-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2.5"></rect>
+          <path d="M8 21h8"></path>
+          <path d="M12 17v4"></path>
+          <polygon points="10 7.5 15 10 10 12.5" fill="currentColor" stroke="none"></polygon>
+        </svg>
+      </div>
+      <h1>NexusCast</h1>
+      <div class="ver" id="verText">v1.5.0</div>
+      <div class="status" id="statusText">Verificando atualizações...</div>
+      <div class="bar-bg">
+        <div class="bar-fill indeterminate" id="barFill"></div>
+      </div>
+      <div class="sub" id="subText">Sincronizando com o servidor</div>
+    </div>
+    <script>
+      window.__setSplashState = (status, sub, pct, ver) => {
+        if (ver) document.getElementById('verText').textContent = 'v' + ver;
+        if (status) document.getElementById('statusText').textContent = status;
+        if (typeof sub === 'string') document.getElementById('subText').textContent = sub;
+        const bar = document.getElementById('barFill');
+        if (typeof pct === 'number' && pct >= 0) {
+          bar.classList.remove('indeterminate');
+          bar.style.width = Math.max(4, Math.min(100, pct)) + '%';
+        } else {
+          bar.classList.add('indeterminate');
+          bar.style.width = '42%';
+        }
+      };
+    </script>
+  </body>
+</html>

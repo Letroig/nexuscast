@@ -1,6 +1,6 @@
 {
   "name": "nexuscast-desktop",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "author": "NexusCast",
   "description": "NexusCast Desktop — Compartilhamento de tela estilo Discord com áudio do sistema e atualização automática",
   "main": "src/main.js",

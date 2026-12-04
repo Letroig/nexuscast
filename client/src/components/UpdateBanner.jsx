@@ -16,9 +16,11 @@ import {
  * - Native Android .apk updates: 1 click downloads inside the app (0.2s, live progress bar)
  *   and opens Android's native "Atualizar NexusCast" prompt right over the app — NO browser/GitHub!
  */
-export function UpdateBanner({ updateAvailable, desktopUpdateStatus, onApplyUpdate }) {
+export function UpdateBanner({ updateAvailable, desktopUpdateStatus, inRoom = false, onApplyUpdate }) {
   const [updating, setUpdating] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const [autoCancelled, setAutoCancelled] = useState(false);
+  const [countdown, setCountdown] = useState(null);
   const [androidProgress, setAndroidProgress] = useState(null); // null | 0..100
   const [updateError, setUpdateError] = useState('');
 
@@ -48,15 +50,60 @@ export function UpdateBanner({ updateAvailable, desktopUpdateStatus, onApplyUpda
     }
   }, [desktopUpdateStatus]);
 
+  const bridge = getDesktopBridge();
+  const androidBridge = getAndroidBridge();
   const hasNativeReady = desktopUpdateStatus?.state === 'downloaded';
   const hasNativeProgress =
     desktopUpdateStatus?.state === 'downloading' || desktopUpdateStatus?.state === 'checking';
 
+  const needsNativeWindows =
+    isElectron() &&
+    !hasNativeReady &&
+    updateAvailable?.minDesktopNativeBuild &&
+    Number(updateAvailable.minDesktopNativeBuild) > Number(bridge?.nativeBuild || 1);
+
+  const needsNativeAndroid =
+    isAndroidApp() &&
+    updateAvailable?.minAndroidNativeBuild &&
+    Number(updateAvailable.minAndroidNativeBuild) > Number(androidBridge?.nativeBuild || 1);
+
+  const canInPlaceWindows = Boolean(bridge?.startNativeUpdate);
+  const canInPlaceAndroid = Boolean(androidBridge?.downloadAndInstallApk);
+
+  // Automatic simultaneous update countdown when user is NOT in an active call/room!
+  const canAutoApplyNow =
+    !inRoom &&
+    !dismissed &&
+    !autoCancelled &&
+    !updating &&
+    (hasNativeReady || (!needsNativeWindows && !needsNativeAndroid && Boolean(updateAvailable)));
+
+  useEffect(() => {
+    if (!canAutoApplyNow) {
+      setCountdown(null);
+      return;
+    }
+    setCountdown(5);
+    const id = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          clearInterval(id);
+          if (hasNativeReady) {
+            bridge?.installNativeUpdate?.();
+          } else {
+            onApplyUpdate?.();
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [canAutoApplyNow, hasNativeReady]);
+
   if (dismissed && !hasNativeReady && !updating) return null;
   if (!updateAvailable && !hasNativeReady && !hasNativeProgress) return null;
-
-  const bridge = getDesktopBridge();
-  const androidBridge = getAndroidBridge();
 
   // Quiet background progress bar if user didn't open the modal yet
   if (hasNativeProgress && !updateAvailable && !hasNativeReady && !updating) {
@@ -73,20 +120,6 @@ export function UpdateBanner({ updateAvailable, desktopUpdateStatus, onApplyUpda
       </div>
     );
   }
-
-  const needsNativeWindows =
-    isElectron() &&
-    !hasNativeReady &&
-    updateAvailable?.minDesktopNativeBuild &&
-    Number(updateAvailable.minDesktopNativeBuild) > Number(bridge?.nativeBuild || 1);
-
-  const needsNativeAndroid =
-    isAndroidApp() &&
-    updateAvailable?.minAndroidNativeBuild &&
-    Number(updateAvailable.minAndroidNativeBuild) > Number(androidBridge?.nativeBuild || 1);
-
-  const canInPlaceWindows = Boolean(bridge?.startNativeUpdate);
-  const canInPlaceAndroid = Boolean(androidBridge?.downloadAndInstallApk);
 
   const targetVersion = hasNativeReady ? desktopUpdateStatus.version : updateAvailable?.version;
   const releaseNotes = hasNativeReady
@@ -249,10 +282,15 @@ export function UpdateBanner({ updateAvailable, desktopUpdateStatus, onApplyUpda
           {!updating && (
             <button
               type="button"
-              onClick={() => setDismissed(true)}
+              onClick={() => {
+                setAutoCancelled(true);
+                setDismissed(true);
+              }}
               className="w-full py-1.5 rounded-xl text-xs font-medium text-[#949ba4] hover:text-white hover:bg-white/5 transition cursor-pointer"
             >
-              Atualizar depois
+              {countdown !== null && countdown > 0
+                ? `Atualizando automaticamente em ${countdown}s... (clique para adiar)`
+                : 'Atualizar depois'}
             </button>
           )}
         </div>
