@@ -1,11 +1,11 @@
 {
-  "version": "1.2.0",
-  "buildNumber": 3,
-  "minDesktopNativeBuild": 3,
-  "minAndroidNativeBuild": 3,
-  "windowsInstallerUrl": "https://github.com/Letroig/nexuscast/releases/download/v1.2.0/NexusCast-Setup-1.2.0.exe",
-  "androidApkUrl": "https://github.com/Letroig/nexuscast/releases/download/v1.2.0/NexusCast-Android-1.2.0.apk",
-  "releasedAt": "2026-12-04T01:21:45.735Z",
-  "notes": "Corrigido seletor de telas no Windows, ativada transmissão de tela no Tablet/Celular Android, ajustada barra superior/inferior do Android e ativado auto-update nativo via GitHub Releases!",
+  "version": "1.2.1",
+  "buildNumber": 4,
+  "minDesktopNativeBuild": 4,
+  "minAndroidNativeBuild": 4,
+  "windowsInstallerUrl": "https://github.com/Letroig/nexuscast/releases/latest",
+  "androidApkUrl": "https://nexuscast.onrender.com/downloads/NexusCast-Android.apk",
+  "releasedAt": "2026-12-04T01:35:18.420Z",
+  "notes": "Corrigido botão de atualização no PC e Tablet, download direto do APK no servidor e publicação automática do .exe!",
   "forceReload": false
 }

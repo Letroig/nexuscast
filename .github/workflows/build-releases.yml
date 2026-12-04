@@ -1,10 +1,13 @@
-name: Build NexusCast Installers (Windows .exe + macOS .app/.dmg)
+name: Publish NexusCast Releases (Windows .exe + Android .apk)
 
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -14,25 +17,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm --prefix desktop install
-      - run: npm --prefix desktop run build:win
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NexusCast-Windows-EXE
-          path: desktop/dist/*.exe
-
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm --prefix desktop install
-      - run: npx --prefix desktop electron-builder --mac dmg zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NexusCast-macOS-APP
-          path: |
-            desktop/dist/*.dmg
-            desktop/dist/*.zip
+      - name: Install desktop dependencies
+        run: npm --prefix desktop install
+      - name: Build & Publish Windows Installer (.exe + latest.yml) to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx --prefix desktop electron-builder --win nsis --x64 --publish always
+      - name: Attach Android APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          if (Test-Path "server/public-downloads/NexusCast-Android.apk") {
+            gh release upload $env:GITHUB_REF_NAME "server/public-downloads/NexusCast-Android.apk" --clobber
+          }

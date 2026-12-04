@@ -182,5 +182,10 @@ run(APKSIGNER, [
 // Also verify signature!
 run(APKSIGNER, ['verify', '--verbose', finalApk]);
 
+// Also copy to server/public-downloads/NexusCast-Android.apk for instant direct download!
+const publicDownloads = path.join(ROOT, 'server', 'public-downloads');
+fs.mkdirSync(publicDownloads, { recursive: true });
+fs.copyFileSync(finalApk, path.join(publicDownloads, 'NexusCast-Android.apk'));
+
 const sizeKb = Math.round(fs.statSync(finalApk).size / 1024);
 console.log(`\n✅ APK Android pronto e assinado: ${finalApk} (${sizeKb} KB)\n`);

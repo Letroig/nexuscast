@@ -142,7 +142,7 @@ public class MainActivity extends Activity {
         view.evaluateJavascript(
                 "window.nexusAndroid = {" +
                 "  isAndroidApp: true," +
-                "  nativeBuild: 3," +
+                "  nativeBuild: 4," +
                 "  getServerUrl: () => window.nexusAndroidBridge.getServerUrl()," +
                 "  setServerUrl: (u) => window.nexusAndroidBridge.setServerUrl(u)," +
                 "  clearCacheAndReload: () => window.nexusAndroidBridge.clearCacheAndReload()," +
@@ -166,6 +166,15 @@ public class MainActivity extends Activity {
 
         // Expose native bridge to JS
         webView.addJavascriptInterface(new NexusAndroidBridge(), "nexusAndroidBridge");
+
+        // Automatically delegate .apk / file downloads to Android's native browser/downloader!
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                startActivity(i);
+            } catch (Exception ignored) {
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
             @Override

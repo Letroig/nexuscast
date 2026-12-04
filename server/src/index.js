@@ -16,6 +16,7 @@ const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const CLIENT_DIST = path.join(ROOT_DIR, 'client', 'dist');
 const VERSION_FILE = path.join(ROOT_DIR, 'version.json');
 const UPDATES_DIR = path.join(ROOT_DIR, 'desktop', 'dist');
+const DOWNLOADS_DIR = path.join(ROOT_DIR, 'server', 'public-downloads');
 
 const PORT = Number(process.env.PORT) || 3001;
 
@@ -145,6 +146,9 @@ app.get('/api/downloads', (_req, res) => {
     files,
   });
 });
+
+// Serve direct downloads (e.g. /downloads/NexusCast-Android.apk)
+app.use('/downloads', express.static(DOWNLOADS_DIR));
 
 // Serve Electron auto-updater files (latest.yml, .exe, .blockmap) when available
 if (fs.existsSync(UPDATES_DIR)) {
