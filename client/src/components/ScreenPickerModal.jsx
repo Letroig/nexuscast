@@ -353,10 +353,10 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                 <div className="flex items-center justify-between pt-2 border-t border-white/5 gap-2">
                   <div>
                     <div className="text-xs font-semibold text-[#2dc770]">
-                      🔇 Ignorar call do Discord
+                      🔇 Bloquear calls do Discord / NexusCast
                     </div>
                     <div className="text-[11px] text-[#949ba4]">
-                      Não vaza a voz da call do Discord (mantém jogos e vídeos!)
+                      Bloqueia Discord, Discord PTB/Canary e eco da call — mantém jogos, YouTube e Spotify!
                     </div>
                   </div>
                   <button
@@ -371,6 +371,14 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                       }`}
                     />
                   </button>
+                </div>
+              )}
+
+              {!electronMode && includeAudio && (
+                <div className="pt-2 border-t border-white/5 text-[11px] text-[#b5bac1] leading-relaxed">
+                  🌐 <strong className="text-white">Dica no Navegador:</strong> escolha{' '}
+                  <strong className="text-[#2dc770]">"Guia do navegador"</strong> (ex.: YouTube/Twitch) e marque{' '}
+                  <em>"Compartilhar áudio da guia"</em> para transmitir só o som da aba sem vazar o Discord!
                 </div>
               )}
 

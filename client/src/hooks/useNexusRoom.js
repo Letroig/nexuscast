@@ -750,7 +750,8 @@ export function useNexusRoom() {
         if (useFilteredAudio) {
           try {
             filteredAudio = await createFilteredSystemAudioStream(bridge, {
-              excludeNames: 'Discord,DiscordPTB,DiscordCanary,Vesktop,TeamSpeak',
+              sourceId,
+              excludeNames: 'discord,discordptb,discordcanary,vesktop,armcord,teamspeak,ts3client,nexuscast',
             });
           } catch (filterErr) {
             console.warn('[Audio] Filtered WASAPI fallback to standard loopback:', filterErr.message);
@@ -773,20 +774,28 @@ export function useNexusRoom() {
           frameRate: { ideal: Number(fps) || 30, max: Number(fps) || 30 },
         };
 
+        const displayOpts = {
+          video: videoConstraints,
+          audio: wantLoopbackFromDisplay
+            ? {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+                channelCount: 2,
+                sampleRate: 48000,
+              }
+            : false,
+        };
+        // Modern browser picker options (excludes NexusCast's own tab & improves tab-audio UX!)
+        if (!bridge) {
+          displayOpts.selfBrowserSurface = 'exclude';
+          displayOpts.surfaceSwitching = 'include';
+          displayOpts.systemAudio = includeAudio ? 'include' : 'exclude';
+        }
+
         let displayStream;
         try {
-          displayStream = await navigator.mediaDevices.getDisplayMedia({
-            video: videoConstraints,
-            audio: wantLoopbackFromDisplay
-              ? {
-                  echoCancellation: false,
-                  noiseSuppression: false,
-                  autoGainControl: false,
-                  channelCount: 2,
-                  sampleRate: 48000,
-                }
-              : false,
-          });
+          displayStream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
         } catch (audioErr) {
           if (wantLoopbackFromDisplay && audioErr.name !== 'NotAllowedError' && audioErr.name !== 'AbortError') {
             if (bridge?.selectScreenSource) {

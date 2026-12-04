@@ -346,13 +346,17 @@ ipcMain.handle('audio:start-filtered', async (_ev, opts = {}) => {
   }
 
   const excludeNames =
-    opts.excludeNames || 'Discord,DiscordPTB,DiscordCanary,Vesktop,TeamSpeak';
-  const args = [
-    '--exclude-names',
-    excludeNames,
-    '--fallback-exclude-pid',
-    String(process.pid),
-  ];
+    opts.excludeNames || 'discord,discordptb,discordcanary,vesktop,armcord,teamspeak,ts3client,nexuscast';
+  const args = ['--exclude-names', excludeNames];
+
+  // If user chose a specific Window/Game (sourceId = "window:<HWND>:0"), capture ONLY that window's audio!
+  if (typeof opts.sourceId === 'string' && opts.sourceId.startsWith('window:')) {
+    const parts = opts.sourceId.split(':');
+    const hwnd = parts[1];
+    if (hwnd && /^\d+$/.test(hwnd) && hwnd !== '0') {
+      args.push('--include-hwnd', hwnd);
+    }
+  }
 
   return new Promise((resolve) => {
     let settled = false;

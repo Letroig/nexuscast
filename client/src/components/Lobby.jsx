@@ -12,8 +12,10 @@ import {
   Sparkles,
   Wifi,
   Radio,
+  Copy,
+  Check,
 } from 'lucide-react';
-import { getAppVersion, isElectron, isStandalonePWA } from '../lib/platform.js';
+import { getAppVersion, isElectron, isAndroidApp, isStandalonePWA } from '../lib/platform.js';
 
 const AVATAR_COLORS = [
   '#5865F2',
@@ -59,6 +61,7 @@ export function Lobby({
   const [publicRooms, setPublicRooms] = useState([]);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [downloadInfo, setDownloadInfo] = useState(null);
+  const [copiedWebLink, setCopiedWebLink] = useState(false);
 
   useEffect(() => {
     try {
@@ -180,6 +183,29 @@ export function Lobby({
               {socketConnected ? 'Servidor Online' : 'Conectando...'}
             </span>
 
+            {!isElectron() && !isAndroidApp() && (
+              <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-[#5865f2]/15 border border-[#5865f2]/35 text-[#c9cdfb] font-semibold">
+                <Globe className="w-3.5 h-3.5" />
+                Versão Web (Navegador)
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(window.location.origin);
+                  setCopiedWebLink(true);
+                  setTimeout(() => setCopiedWebLink(false), 2200);
+                } catch {}
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition cursor-pointer"
+              title="Copiar link da versão Web para abrir no navegador"
+            >
+              {copiedWebLink ? <Check className="w-3.5 h-3.5 text-[#2dc770]" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedWebLink ? 'Link Web Copiado!' : 'Link Web'}
+            </button>
+
             {!isElectron() && !isStandalonePWA() && installPrompt && (
               <button
                 onClick={handleInstallPwa}
@@ -190,13 +216,25 @@ export function Lobby({
               </button>
             )}
 
-            {!isElectron() && downloadInfo?.desktopDownloadUrl && (
+            {!isElectron() && !isAndroidApp() && downloadInfo?.desktopDownloadUrl && (
               <a
                 href={downloadInfo.desktopDownloadUrl}
+                target="_blank"
+                rel="noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition"
               >
                 <Download className="w-3.5 h-3.5" />
-                Baixar Windows (.exe)
+                PC (.exe)
+              </a>
+            )}
+
+            {!isElectron() && !isAndroidApp() && downloadInfo?.androidDownloadUrl && (
+              <a
+                href={downloadInfo.androidDownloadUrl}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                Android (.apk)
               </a>
             )}
 
