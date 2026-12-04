@@ -54,7 +54,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "http://localhost:3001/updates"
+        "url": "https://nexuscast.onrender.com/updates"
       }
     ]
   }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NexusCast</string>
-    <string name="default_server_url">http://localhost:3001</string>
+    <string name="default_server_url">https://nexuscast.onrender.com</string>
     <style name="NexusTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@color/nexus_bg</item>
         <item name="android:statusBarColor">@color/nexus_bg</item>

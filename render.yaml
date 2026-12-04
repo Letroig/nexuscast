@@ -3,7 +3,7 @@ services:
     name: nexuscast
     runtime: node
     plan: free
-    buildCommand: npm run install:cloud && npm run build:client
+    buildCommand: npm --prefix server install --omit=dev && npm --prefix client install --include=dev && npm run build:client
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

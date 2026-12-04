@@ -5,7 +5,7 @@
   "description": "NexusCast — Compartilhamento de tela, voz e chat em tempo real entre amigos, estilo Discord (Desktop Windows + Web/Mobile PWA + Auto-Update).",
   "scripts": {
     "install:all": "npm --prefix server install && npm --prefix client install && npm --prefix desktop install",
-    "install:cloud": "npm --prefix server install && npm --prefix client install",
+    "install:cloud": "npm --prefix server install --omit=dev && npm --prefix client install --include=dev",
     "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",
     "build:client": "npm --prefix client run build",
