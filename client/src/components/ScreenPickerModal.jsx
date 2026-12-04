@@ -85,6 +85,8 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
   const windows = sources.filter((s) => s.kind === 'window');
   const visibleSources = tab === 'screens' ? screens : windows;
 
+  const isWindowSelected = Boolean(electronMode && selectedSource?.kind === 'window');
+
   const handleConfirm = () => {
     onStart({
       sourceId: selectedSource?.id || null,
@@ -92,7 +94,8 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
       resolution,
       fps,
       includeAudio: androidAppMode ? false : includeAudio,
-      excludeDiscordAudio: electronMode && includeAudio ? excludeDiscordAudio : false,
+      excludeDiscordAudio: electronMode && includeAudio ? (isWindowSelected ? true : excludeDiscordAudio) : false,
+      windowAudioOnly: isWindowSelected,
       contentHint,
     });
     onClose();
@@ -349,7 +352,19 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                 </button>
               </div>
 
-              {electronMode && includeAudio && (
+              {electronMode && includeAudio && isWindowSelected && (
+                <div className="pt-2 border-t border-white/5 space-y-1">
+                  <div className="text-xs font-semibold text-[#2dc770]">
+                    🎯 Áudio exclusivo desta janela ativado!
+                  </div>
+                  <div className="text-[11px] text-[#949ba4]">
+                    Transmitindo <strong className="text-white">APENAS</strong> o som de{' '}
+                    <span className="text-[#dbdee1] font-medium">"{selectedSource?.name}"</span> — nenhum outro app ou call do Discord vaza!
+                  </div>
+                </div>
+              )}
+
+              {electronMode && includeAudio && !isWindowSelected && (
                 <div className="flex items-center justify-between pt-2 border-t border-white/5 gap-2">
                   <div>
                     <div className="text-xs font-semibold text-[#2dc770]">

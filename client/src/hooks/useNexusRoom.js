@@ -625,6 +625,7 @@ export function useNexusRoom() {
       fps = 30,
       includeAudio = true,
       excludeDiscordAudio = true,
+      windowAudioOnly = false,
       contentHint = 'motion',
     } = {}) => {
       setErrorBanner(null);
@@ -743,7 +744,7 @@ export function useNexusRoom() {
         filteredAudioStopRef.current = null;
 
         const useFilteredAudio = Boolean(
-          bridge?.startFilteredAudio && includeAudio && excludeDiscordAudio
+          bridge?.startFilteredAudio && includeAudio && (excludeDiscordAudio || windowAudioOnly)
         );
 
         let filteredAudio = null;
@@ -751,6 +752,7 @@ export function useNexusRoom() {
           try {
             filteredAudio = await createFilteredSystemAudioStream(bridge, {
               sourceId,
+              windowAudioOnly,
               excludeNames: 'discord,discordptb,discordcanary,vesktop,armcord,teamspeak,ts3client,nexuscast',
             });
           } catch (filterErr) {

@@ -133,30 +133,42 @@ const PCM_WORKLET_CODE = `
 class NexusPcmPlayerProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.cap = 48000; // ~1s stereo ring buffer
+    this.cap = 48000;          // 1s stereo ring buffer
+    this.prebuffer = 2880;     // 60ms smooth jitter buffer (eliminates micro-cuts!)
+    this.maxTarget = 7200;     // 150ms drift cap -> trims smoothly back to 60ms
     this.left = new Float32Array(this.cap);
     this.right = new Float32Array(this.cap);
     this.readPos = 0;
     this.writePos = 0;
     this.avail = 0;
+    this.started = false;
+    this.lastL = 0;
+    this.lastR = 0;
 
     this.port.onmessage = (e) => {
       const bytes = e.data;
       if (!bytes || !bytes.buffer) return;
       const view = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1);
       const frames = view.length >> 1;
-      // Drop oldest frames if ring buffer overflows (prevents latency drift!)
-      if (this.avail + frames > this.cap) {
-        const drop = this.avail + frames - this.cap;
-        this.readPos = (this.readPos + drop) % this.cap;
-        this.avail -= drop;
+
+      // Keep latency tightly bounded without abrupt pops
+      if (this.avail + frames > this.maxTarget) {
+        const drop = Math.max(0, (this.avail + frames) - this.prebuffer);
+        const actualDrop = Math.min(drop, this.avail);
+        this.readPos = (this.readPos + actualDrop) % this.cap;
+        this.avail -= actualDrop;
       }
+
       for (let i = 0; i < frames; i++) {
         this.left[this.writePos] = view[i * 2] / 32768.0;
         this.right[this.writePos] = view[i * 2 + 1] / 32768.0;
         this.writePos = (this.writePos + 1) % this.cap;
       }
       this.avail += frames;
+
+      if (!this.started && this.avail >= this.prebuffer) {
+        this.started = true;
+      }
     };
   }
 
@@ -166,15 +178,32 @@ class NexusPcmPlayerProcessor extends AudioWorkletProcessor {
     const outL = out[0];
     const outR = out[1];
     const n = outL.length;
+
+    if (!this.started) {
+      outL.fill(0);
+      outR.fill(0);
+      return true;
+    }
+
     for (let i = 0; i < n; i++) {
       if (this.avail > 0) {
-        outL[i] = this.left[this.readPos];
-        outR[i] = this.right[this.readPos];
+        const l = this.left[this.readPos];
+        const r = this.right[this.readPos];
+        outL[i] = l;
+        outR[i] = r;
+        this.lastL = l;
+        this.lastR = r;
         this.readPos = (this.readPos + 1) % this.cap;
         this.avail--;
       } else {
-        outL[i] = 0;
-        outR[i] = 0;
+        // Gentle exponential fade-out instead of hard zero cut (eliminates clicks/pops!)
+        this.lastL *= 0.90;
+        this.lastR *= 0.90;
+        outL[i] = this.lastL;
+        outR[i] = this.lastR;
+        if (Math.abs(this.lastL) < 0.0005 && Math.abs(this.lastR) < 0.0005) {
+          this.started = false;
+        }
       }
     }
     return true;

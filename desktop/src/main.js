@@ -350,7 +350,8 @@ ipcMain.handle('audio:start-filtered', async (_ev, opts = {}) => {
   const args = ['--exclude-names', excludeNames];
 
   // If user chose a specific Window/Game (sourceId = "window:<HWND>:0"), capture ONLY that window's audio!
-  if (typeof opts.sourceId === 'string' && opts.sourceId.startsWith('window:')) {
+  const wantSingleWindow = opts.windowAudioOnly !== false;
+  if (wantSingleWindow && typeof opts.sourceId === 'string' && opts.sourceId.startsWith('window:')) {
     const parts = opts.sourceId.split(':');
     const hwnd = parts[1];
     if (hwnd && /^\d+$/.test(hwnd) && hwnd !== '0') {
@@ -366,8 +367,8 @@ ipcMain.handle('audio:start-filtered', async (_ev, opts = {}) => {
     });
     audioHelperProc = proc;
 
-    // Buffer into crisp 20ms stereo 48kHz Int16 frames (960 frames * 4 bytes = 3840 bytes)
-    const FRAME_BYTES = 3840;
+    // 10ms stereo 48kHz Int16 frames (480 frames * 4 bytes = 1920 bytes) -> ultra-smooth, low jitter!
+    const FRAME_BYTES = 1920;
     let pending = Buffer.alloc(0);
 
     proc.stdout.on('data', (chunk) => {

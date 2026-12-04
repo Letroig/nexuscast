@@ -1,16 +1,12 @@
 /**
- * NexusAudioHelper v2 — Zero-Leak Windows 10/11 WASAPI Multi-Session Audio Mixer.
+ * NexusAudioHelper v3 — Studio-Smooth Windows 10/11 WASAPI Audio Capture & Mixer.
  *
- * SOLVES THE MULTI-DISCORD & SELF-ECHO PROBLEM 100%:
- * Instead of excluding only 1 PID (which leaks when Discord + DiscordPTB + NexusCast
- * run simultaneously), this helper enumerates ALL active Windows audio sessions via
- * IAudioSessionManager2, STRICTLY BLOCKS every Discord / Vesktop / TeamSpeak / NexusCast
- * process tree, captures every OTHER active app via WASAPI INCLUDE_TARGET_PROCESS_TREE,
- * and mixes them cleanly in real-time 48kHz Stereo 16-bit PCM to stdout!
- *
- * Also supports `--include-hwnd <hwnd>` to capture ONLY a single game/window's audio!
- *
- * Zero external dependencies — compiles with built-in .NET Framework 4.x (csc.exe).
+ * Key upgrades in v3:
+ *  - Win32 timeBeginPeriod(1) -> 1ms timer precision (eliminates 15.6ms Windows sleep jitter!)
+ *  - Dedicated background thread for audio-session discovery -> ZERO 1.5s audio stutters!
+ *  - 100ms WASAPI ring + smooth per-stream pre-buffering -> zero crackles even under heavy GPU/CPU load!
+ *  - Exact single-window audio capture (`--include-hwnd <hwnd>` + UWP ApplicationFrameHost unwrapping!)
+ *  - Full-screen mode strictly blocks ALL Discord / DiscordPTB / DiscordCanary / Vesktop / TeamSpeak / NexusCast!
  */
 using System;
 using System.Collections.Generic;
@@ -153,6 +149,12 @@ class NexusAudioHelper
         [PreserveSig] int GetNextPacketSize(out uint pNumFramesInNextPacket);
     }
 
+    [DllImport("winmm.dll")]
+    static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    static extern uint timeEndPeriod(uint uPeriod);
+
     [DllImport("Mmdevapi.dll", ExactSpelling = true, PreserveSig = false)]
     static extern void ActivateAudioInterfaceAsync(
         [MarshalAs(UnmanagedType.LPWStr)] string deviceInterfacePath,
@@ -164,6 +166,11 @@ class NexusAudioHelper
 
     [DllImport("user32.dll")]
     static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     struct PROCESSENTRY32
@@ -262,7 +269,6 @@ class NexusAudioHelper
         return false;
     }
 
-    // Walks up to the root process with the SAME executable name (so Chrome/Edge/Electron apps use 1 capture stream!)
     static uint FindSameNameRoot(uint pid, Dictionary<uint, ProcessInfo> procs)
     {
         ProcessInfo start;
@@ -287,20 +293,54 @@ class NexusAudioHelper
         return cur;
     }
 
+    // Resolves real process PID for both standard Win32 windows AND UWP apps (ApplicationFrameHost)
+    static uint ResolveRealWindowPid(IntPtr hwnd, Dictionary<uint, ProcessInfo> procs)
+    {
+        uint topPid = 0;
+        GetWindowThreadProcessId(hwnd, out topPid);
+        if (topPid == 0) return 0;
+
+        ProcessInfo topInfo;
+        if (procs.TryGetValue(topPid, out topInfo) &&
+            topInfo.Name.Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            uint realChildPid = 0;
+            EnumChildWindows(hwnd, (childHwnd, _lp) =>
+            {
+                uint cpid = 0;
+                GetWindowThreadProcessId(childHwnd, out cpid);
+                if (cpid != 0 && cpid != topPid)
+                {
+                    realChildPid = cpid;
+                    return false; // found!
+                }
+                return true;
+            }, IntPtr.Zero);
+            if (realChildPid != 0) topPid = realChildPid;
+        }
+
+        return FindSameNameRoot(topPid, procs);
+    }
+
     class AppAudioStream : IDisposable
     {
         public uint RootPid;
         public string Name;
         public IAudioClient Client;
         public IAudioCaptureClient Capture;
-        // Stereo 48kHz Int16 ring buffer (holds up to ~200ms = 9600 frames = 19200 samples)
-        const int CAP_SAMPLES = 9600 * 2;
+
+        // Stereo 48kHz Int16 ring buffer (holds up to ~300ms = 14400 frames = 28800 samples)
+        const int CAP_SAMPLES = 14400 * 2;
+        const int TARGET_PREBUFFER = 1920 * 2; // 40ms smooth pre-buffer per stream
         short[] ring = new short[CAP_SAMPLES];
         int readPos = 0;
         int writePos = 0;
         int availSamples = 0;
-        byte[] tmpBytes = new byte[16384];
-        public bool Dead = false;
+        bool primed = false;
+        short lastL = 0;
+        short lastR = 0;
+        byte[] tmpBytes = new byte[32768];
+        public volatile bool Dead = false;
 
         public void DrainFromWasapi()
         {
@@ -325,10 +365,13 @@ class NexusAudioHelper
                         int byteCount = samples * 2;
                         if (samples > 0)
                         {
-                            // Keep latency tight: drop oldest if ring exceeds 120ms
+                            // Trim smoothly back to 60ms if ring exceeds 180ms (prevents latency drift)
                             if (availSamples + samples > CAP_SAMPLES)
                             {
-                                int drop = availSamples + samples - CAP_SAMPLES;
+                                int targetKeep = 2880 * 2;
+                                int drop = Math.Max(0, (availSamples + samples) - targetKeep);
+                                if (drop > availSamples) drop = availSamples;
+                                drop &= ~1; // keep stereo L/R alignment!
                                 readPos = (readPos + drop) % CAP_SAMPLES;
                                 availSamples -= drop;
                             }
@@ -353,6 +396,10 @@ class NexusAudioHelper
                                 }
                             }
                             availSamples += samples;
+                            if (!primed && availSamples >= TARGET_PREBUFFER)
+                            {
+                                primed = true;
+                            }
                         }
                     }
                     finally
@@ -369,13 +416,40 @@ class NexusAudioHelper
 
         public void MixInto(int[] mixAccum, int sampleCount)
         {
-            int take = Math.Min(sampleCount, availSamples);
-            for (int i = 0; i < take; i++)
+            if (!primed) return;
+
+            if (availSamples >= sampleCount)
             {
-                mixAccum[i] += ring[readPos];
-                readPos = (readPos + 1) % CAP_SAMPLES;
+                for (int i = 0; i < sampleCount; i++)
+                {
+                    short s = ring[readPos];
+                    mixAccum[i] += s;
+                    if ((i & 1) == 0) lastL = s; else lastR = s;
+                    readPos = (readPos + 1) % CAP_SAMPLES;
+                }
+                availSamples -= sampleCount;
             }
-            availSamples -= take;
+            else
+            {
+                // Drain remaining + gentle fade-out to zero (eliminates audible clicks!) then re-prime
+                int take = availSamples & ~1;
+                for (int i = 0; i < take; i++)
+                {
+                    short s = ring[readPos];
+                    mixAccum[i] += s;
+                    if ((i & 1) == 0) lastL = s; else lastR = s;
+                    readPos = (readPos + 1) % CAP_SAMPLES;
+                }
+                availSamples -= take;
+                for (int i = take; i < sampleCount; i += 2)
+                {
+                    lastL = (short)((lastL * 7) / 8);
+                    lastR = (short)((lastR * 7) / 8);
+                    mixAccum[i] += lastL;
+                    if (i + 1 < sampleCount) mixAccum[i + 1] += lastR;
+                }
+                primed = false;
+            }
         }
 
         public void Dispose()
@@ -407,7 +481,7 @@ class NexusAudioHelper
             Marshal.StructureToPtr(p, ptr, false);
             var pv = new PROPVARIANT
             {
-                vt = 65, // VT_BLOB
+                vt = 65,
                 blob = new BLOB { cbSize = (uint)Marshal.SizeOf(p), pBlobData = ptr }
             };
 
@@ -435,7 +509,8 @@ class NexusAudioHelper
                        | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                        | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 
-            int hr = handler.Client.Initialize(0, flags, 500000 /* 50ms */, 0, ref wfx, IntPtr.Zero);
+            // 100ms WASAPI internal buffer -> rock solid even during heavy game frame drops!
+            int hr = handler.Client.Initialize(0, flags, 1000000 /* 100ms */, 0, ref wfx, IntPtr.Zero);
             if (hr != 0) return null;
 
             object capObj;
@@ -470,56 +545,68 @@ class NexusAudioHelper
         try
         {
             var enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator));
-            // Check both eMultimedia (1) and eConsole (0) endpoints
-            var seenDevices = new HashSet<string>();
-            int[] roles = new int[] { 1, 0 };
-            foreach (int role in roles)
+            IMMDevice dev;
+            if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out dev) == 0 && dev != null)
             {
-                IMMDevice dev;
-                if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, role, out dev) != 0 || dev == null) continue;
                 Guid iid = IID_IAudioSessionManager2;
                 object mgrObj;
-                if (dev.Activate(ref iid, 23, IntPtr.Zero, out mgrObj) != 0 || mgrObj == null) continue;
-                var mgr = (IAudioSessionManager2)mgrObj;
-                IAudioSessionEnumerator sessEnum;
-                if (mgr.GetSessionEnumerator(out sessEnum) != 0 || sessEnum == null) continue;
-                int count;
-                sessEnum.GetCount(out count);
-                for (int i = 0; i < count; i++)
+                if (dev.Activate(ref iid, 23, IntPtr.Zero, out mgrObj) == 0 && mgrObj != null)
                 {
-                    IAudioSessionControl2 ctrl;
-                    if (sessEnum.GetSession(i, out ctrl) != 0 || ctrl == null) continue;
-                    try
+                    var mgr = (IAudioSessionManager2)mgrObj;
+                    IAudioSessionEnumerator sessEnum;
+                    if (mgr.GetSessionEnumerator(out sessEnum) == 0 && sessEnum != null)
                     {
-                        uint pid;
-                        ctrl.GetProcessId(out pid);
-                        if (pid == 0) continue; // System sounds / Idle
-                        if (IsBlockedProcess(pid, procs, blockedSubstrings)) continue;
-                        uint rootPid = FindSameNameRoot(pid, procs);
-                        if (IsBlockedProcess(rootPid, procs, blockedSubstrings)) continue;
-                        allowed.Add(rootPid);
+                        int count;
+                        sessEnum.GetCount(out count);
+                        for (int i = 0; i < count; i++)
+                        {
+                            IAudioSessionControl2 ctrl;
+                            if (sessEnum.GetSession(i, out ctrl) != 0 || ctrl == null) continue;
+                            try
+                            {
+                                uint pid;
+                                ctrl.GetProcessId(out pid);
+                                if (pid == 0) continue;
+                                if (IsBlockedProcess(pid, procs, blockedSubstrings)) continue;
+                                uint rootPid = FindSameNameRoot(pid, procs);
+                                if (IsBlockedProcess(rootPid, procs, blockedSubstrings)) continue;
+                                allowed.Add(rootPid);
+                            }
+                            finally
+                            {
+                                Marshal.ReleaseComObject(ctrl);
+                            }
+                        }
+                        Marshal.ReleaseComObject(sessEnum);
                     }
-                    finally
-                    {
-                        Marshal.ReleaseComObject(ctrl);
-                    }
+                    Marshal.ReleaseComObject(mgr);
                 }
-                Marshal.ReleaseComObject(sessEnum);
-                Marshal.ReleaseComObject(mgr);
                 Marshal.ReleaseComObject(dev);
-                break; // Default render endpoint already covers all apps playing to speakers
             }
             Marshal.ReleaseComObject(enumerator);
         }
         catch
         {
-            // ignore transient COM error
         }
         return allowed;
     }
 
     [MTAThread]
     static int Main(string[] args)
+    {
+        // Request 1ms Windows multimedia timer precision -> eliminates 15.6ms sleep cuts!
+        timeBeginPeriod(1);
+        try
+        {
+            return Run(args);
+        }
+        finally
+        {
+            timeEndPeriod(1);
+        }
+    }
+
+    static int Run(string[] args)
     {
         var blockedSubstrings = new List<string> { "discord", "vesktop", "armcord", "teamspeak", "ts3client", "nexuscast" };
         long includeHwnd = 0;
@@ -550,19 +637,15 @@ class NexusAudioHelper
             }
         }
 
-        // Resolve window HWND -> exact process PID when sharing a specific window/game!
         if (includeHwnd != 0 && includePid == 0)
         {
-            uint hwndPid;
-            GetWindowThreadProcessId(new IntPtr(includeHwnd), out hwndPid);
-            if (hwndPid > 0)
-            {
-                var procs = SnapshotProcesses();
-                includePid = FindSameNameRoot(hwndPid, procs);
-            }
+            var procs = SnapshotProcesses();
+            includePid = ResolveRealWindowPid(new IntPtr(includeHwnd), procs);
         }
 
+        object streamsLock = new object();
         var activeStreams = new Dictionary<uint, AppAudioStream>();
+        bool stopping = false;
 
         Action refreshStreams = () =>
         {
@@ -577,72 +660,127 @@ class NexusAudioHelper
                 targetPids = DiscoverAllowedRootPids(procs, blockedSubstrings);
             }
 
-            // Close streams for exited or no-longer-targeted processes
-            var toRemove = new List<uint>();
-            foreach (var kv in activeStreams)
+            // Determine what to add/remove WITHOUT holding lock during slow COM activation!
+            List<uint> existingPids;
+            lock (streamsLock)
             {
-                if (kv.Value.Dead || !procs.ContainsKey(kv.Key) || !targetPids.Contains(kv.Key))
-                {
-                    toRemove.Add(kv.Key);
-                }
-            }
-            foreach (var pid in toRemove)
-            {
-                activeStreams[pid].Dispose();
-                activeStreams.Remove(pid);
+                existingPids = new List<uint>(activeStreams.Keys);
             }
 
-            // Open streams for newly active allowed apps
+            var toRemove = new List<uint>();
+            foreach (var pid in existingPids)
+            {
+                bool isDead;
+                lock (streamsLock)
+                {
+                    isDead = !activeStreams.ContainsKey(pid) || activeStreams[pid].Dead;
+                }
+                if (isDead || !procs.ContainsKey(pid) || !targetPids.Contains(pid))
+                {
+                    toRemove.Add(pid);
+                }
+            }
+
+            var toAdd = new List<uint>();
             foreach (var pid in targetPids)
             {
-                if (activeStreams.ContainsKey(pid)) continue;
+                if (!existingPids.Contains(pid)) toAdd.Add(pid);
+            }
+
+            // Open new WASAPI clients OFF the audio thread!
+            var newlyOpened = new List<AppAudioStream>();
+            foreach (var pid in toAdd)
+            {
                 string name = procs.ContainsKey(pid) ? procs[pid].Name : ("pid:" + pid);
                 var st = OpenIncludeStream(pid, name);
-                if (st != null)
+                if (st != null) newlyOpened.Add(st);
+            }
+
+            var disposedList = new List<AppAudioStream>();
+            lock (streamsLock)
+            {
+                foreach (var pid in toRemove)
                 {
-                    activeStreams[pid] = st;
+                    AppAudioStream st;
+                    if (activeStreams.TryGetValue(pid, out st))
+                    {
+                        activeStreams.Remove(pid);
+                        disposedList.Add(st);
+                    }
+                }
+                foreach (var st in newlyOpened)
+                {
+                    if (!activeStreams.ContainsKey(st.RootPid))
+                    {
+                        activeStreams[st.RootPid] = st;
+                    }
+                    else
+                    {
+                        disposedList.Add(st);
+                    }
                 }
             }
+
+            foreach (var st in disposedList) st.Dispose();
         };
 
+        // Initial discovery
         refreshStreams();
 
         var names = new List<string>();
-        foreach (var kv in activeStreams) names.Add(kv.Value.Name + "(" + kv.Key + ")");
+        lock (streamsLock)
+        {
+            foreach (var kv in activeStreams) names.Add(kv.Value.Name + "(" + kv.Key + ")");
+        }
         Console.Error.WriteLine("READY mode=" + (includePid > 0 ? "single-window" : "allowlist-no-discord") + " streams=[" + string.Join(",", names) + "]");
 
         if (testOnly)
         {
             Thread.Sleep(150);
-            foreach (var kv in activeStreams) kv.Value.Dispose();
+            lock (streamsLock)
+            {
+                foreach (var kv in activeStreams) kv.Value.Dispose();
+            }
             return 0;
         }
 
-        // Mix loop: exact 20ms stereo frames (960 frames = 1920 Int16 samples = 3840 bytes)
-        const int FRAME_SAMPLES = 960 * 2;
+        // Background thread polls for new apps every 1.5s WITHOUT EVER blocking the real-time audio loop!
+        Thread bgRefresh = new Thread(() =>
+        {
+            while (!stopping)
+            {
+                Thread.Sleep(1500);
+                if (stopping) break;
+                try { refreshStreams(); } catch { }
+            }
+        });
+        bgRefresh.IsBackground = true;
+        bgRefresh.SetApartmentState(ApartmentState.MTA);
+        bgRefresh.Start();
+
+        // Real-time 10ms stereo mixing loop (480 frames = 960 Int16 samples = 1920 bytes)
+        const int FRAME_SAMPLES = 480 * 2;
         const int FRAME_BYTES = FRAME_SAMPLES * 2;
         int[] mixAccum = new int[FRAME_SAMPLES];
         byte[] outBytes = new byte[FRAME_BYTES];
         Stream stdout = Console.OpenStandardOutput();
 
         var sw = Stopwatch.StartNew();
-        long nextTickMs = 20;
-        long nextRefreshMs = 1500;
+        double tickMs = 10.0;
+        double nextTickMs = tickMs;
+        double freqToMs = 1000.0 / Stopwatch.Frequency;
 
-        while (true)
+        while (!stopping)
         {
-            long now = sw.ElapsedMilliseconds;
-            if (now >= nextRefreshMs)
-            {
-                refreshStreams();
-                nextRefreshMs = now + 1500;
-            }
-
             Array.Clear(mixAccum, 0, FRAME_SAMPLES);
-            foreach (var kv in activeStreams)
+
+            lock (streamsLock)
             {
-                kv.Value.DrainFromWasapi();
-                kv.Value.MixInto(mixAccum, FRAME_SAMPLES);
+                foreach (var kv in activeStreams)
+                {
+                    kv.Value.DrainFromWasapi();
+                    kv.Value.MixInto(mixAccum, FRAME_SAMPLES);
+                }
             }
 
             for (int i = 0; i < FRAME_SAMPLES; i++)
@@ -664,16 +802,29 @@ class NexusAudioHelper
                 break;
             }
 
-            long sleepMs = nextTickMs - sw.ElapsedMilliseconds;
-            if (sleepMs > 1) Thread.Sleep((int)sleepMs);
-            nextTickMs += 20;
-            if (sw.ElapsedMilliseconds - nextTickMs > 100)
+            double nowMs = sw.ElapsedTicks * freqToMs;
+            double waitMs = nextTickMs - nowMs;
+            if (waitMs >= 2.0)
             {
-                nextTickMs = sw.ElapsedMilliseconds + 20;
+                Thread.Sleep((int)(waitMs - 1.0));
+            }
+            while (sw.ElapsedTicks * freqToMs < nextTickMs)
+            {
+                Thread.SpinWait(50);
+            }
+
+            nextTickMs += tickMs;
+            if ((sw.ElapsedTicks * freqToMs) - nextTickMs > 80.0)
+            {
+                nextTickMs = (sw.ElapsedTicks * freqToMs) + tickMs;
             }
         }
 
-        foreach (var kv in activeStreams) kv.Value.Dispose();
+        stopping = true;
+        lock (streamsLock)
+        {
+            foreach (var kv in activeStreams) kv.Value.Dispose();
+        }
         return 0;
     }
 }

@@ -1,11 +1,11 @@
 {
-  "version": "1.4.1",
-  "buildNumber": 7,
-  "minDesktopNativeBuild": 7,
+  "version": "1.4.2",
+  "buildNumber": 8,
+  "minDesktopNativeBuild": 8,
   "minAndroidNativeBuild": 6,
   "windowsInstallerUrl": "https://github.com/Letroig/nexuscast/releases/latest",
   "androidApkUrl": "https://nexuscast.onrender.com/downloads/NexusCast-Android.apk",
-  "releasedAt": "2026-12-04T02:46:35.794Z",
-  "notes": "Bloqueio total de áudio do Discord, Discord PTB/Canary e eco da call (mantendo jogos, YouTube e Spotify!) + Versão Web de Navegador aprimorada!",
+  "releasedAt": "2026-12-04T04:09:02.122Z",
+  "notes": "Áudio liso sem cortadas (timer 1ms + buffer anti-stutter 60ms + thread separada) e captura exclusiva do áudio da janela/jogo escolhido!",
   "forceReload": false
 }
