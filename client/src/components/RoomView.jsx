@@ -23,11 +23,12 @@ import {
   Globe,
   Shield,
   X,
+  LayoutGrid,
+  Focus,
 } from 'lucide-react';
 import { StreamPlayer } from './StreamPlayer.jsx';
 import { ChatPanel } from './ChatPanel.jsx';
 import { ScreenPickerModal } from './ScreenPickerModal.jsx';
-import { canShareScreen } from '../lib/platform.js';
 
 export function RoomView({
   room,
@@ -68,6 +69,7 @@ export function RoomView({
   const [showSidebar, setShowSidebar] = useState(() => window.innerWidth >= 768);
   const [copied, setCopied] = useState(false);
   const [spotlightKey, setSpotlightKey] = useState(null);
+  const [layoutMode, setLayoutMode] = useState('auto'); // 'auto' | 'grid'
   const [openVolPeerId, setOpenVolPeerId] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -165,8 +167,9 @@ export function RoomView({
     peerStats,
   ]);
 
-  // Auto-spotlight first remote screen share if user hasn't pinned anything
+  // Auto-spotlight first screen share unless user chose Grid mode (to watch everyone side-by-side!)
   const effectiveSpotlightKey = useMemo(() => {
+    if (layoutMode === 'grid' && activeTiles.length > 1) return null;
     if (spotlightKey && activeTiles.some((t) => t.key === spotlightKey)) {
       return spotlightKey;
     }
@@ -174,7 +177,7 @@ export function RoomView({
     if (firstScreen && activeTiles.length > 1) return firstScreen.key;
     if (activeTiles.length === 1) return activeTiles[0].key;
     return null;
-  }, [spotlightKey, activeTiles]);
+  }, [spotlightKey, activeTiles, layoutMode]);
 
   const spotlightTile = activeTiles.find((t) => t.key === effectiveSpotlightKey);
   const secondaryTiles = activeTiles.filter((t) => t.key !== effectiveSpotlightKey);
@@ -375,6 +378,26 @@ export function RoomView({
           </div>
 
           <div className="flex items-center gap-2">
+            {activeTiles.length > 1 && (
+              <button
+                onClick={() => setLayoutMode((m) => (m === 'grid' ? 'auto' : 'grid'))}
+                className="px-2.5 py-1.5 rounded-lg bg-[#2b2d31] hover:bg-[#383a40] border border-white/10 text-xs font-semibold text-white flex items-center gap-1.5 transition cursor-pointer"
+                title={layoutMode === 'grid' ? 'Mudar para Destaque' : 'Ver todas as telas em Grade'}
+              >
+                {layoutMode === 'grid' ? (
+                  <>
+                    <Focus className="w-3.5 h-3.5 text-[#5865f2]" />
+                    <span className="hidden sm:inline">Destaque</span>
+                  </>
+                ) : (
+                  <>
+                    <LayoutGrid className="w-3.5 h-3.5 text-[#23a55a]" />
+                    <span className="hidden sm:inline">Grade ({activeTiles.length})</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               onClick={copyInviteLink}
               className="sm:hidden px-2.5 py-1.5 rounded-lg bg-[#5865f2]/20 text-[#c9cdfb] text-xs font-semibold flex items-center gap-1"
@@ -522,15 +545,13 @@ export function RoomView({
                   Ninguém está transmitindo tela no momento. Comece a compartilhar seu jogo, filme ou
                   área de trabalho em até 60 FPS!
                 </p>
-                {canShareScreen() && (
-                  <button
-                    onClick={() => setShowPicker(true)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#5865f2] hover:bg-[#4752c4] text-white font-semibold text-sm shadow-lg shadow-[#5865f2]/25 transition cursor-pointer"
-                  >
-                    <MonitorUp className="w-4 h-4" />
-                    Compartilhar Minha Tela
-                  </button>
-                )}
+                <button
+                  onClick={() => setShowPicker(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#5865f2] hover:bg-[#4752c4] text-white font-semibold text-sm shadow-lg shadow-[#5865f2]/25 transition cursor-pointer"
+                >
+                  <MonitorUp className="w-4 h-4" />
+                  Compartilhar Minha Tela
+                </button>
               </div>
             </div>
           )}
@@ -593,30 +614,28 @@ export function RoomView({
             {cameraOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
           </button>
 
-          {/* Share Screen */}
-          {canShareScreen() && (
-            <button
-              onClick={() => (screenSharing ? onStopScreenShare() : setShowPicker(true))}
-              title={screenSharing ? 'Parar compartilhamento de tela' : 'Compartilhar tela'}
-              className={`h-12 px-4 sm:px-5 rounded-2xl font-semibold text-sm flex items-center gap-2 transition cursor-pointer ${
-                screenSharing
-                  ? 'bg-[#23a55a] hover:bg-[#1e8e4c] text-white shadow-lg shadow-[#23a55a]/25'
-                  : 'bg-[#5865f2] hover:bg-[#4752c4] text-white shadow-lg shadow-[#5865f2]/25'
-              }`}
-            >
-              {screenSharing ? (
-                <>
-                  <MonitorOff className="w-5 h-5" />
-                  <span className="hidden sm:inline">Parar Tela</span>
-                </>
-              ) : (
-                <>
-                  <MonitorUp className="w-5 h-5" />
-                  <span className="hidden sm:inline">Compartilhar Tela</span>
-                </>
-              )}
-            </button>
-          )}
+          {/* Share Screen — ALWAYS visible for everyone in the room (PC, Tablet, Celular)! */}
+          <button
+            onClick={() => (screenSharing ? onStopScreenShare() : setShowPicker(true))}
+            title={screenSharing ? 'Parar compartilhamento de tela' : 'Compartilhar tela'}
+            className={`h-12 px-4 sm:px-5 rounded-2xl font-semibold text-sm flex items-center gap-2 transition cursor-pointer ${
+              screenSharing
+                ? 'bg-[#23a55a] hover:bg-[#1e8e4c] text-white shadow-lg shadow-[#23a55a]/25'
+                : 'bg-[#5865f2] hover:bg-[#4752c4] text-white shadow-lg shadow-[#5865f2]/25'
+            }`}
+          >
+            {screenSharing ? (
+              <>
+                <MonitorOff className="w-5 h-5" />
+                <span className="hidden sm:inline">Parar Tela</span>
+              </>
+            ) : (
+              <>
+                <MonitorUp className="w-5 h-5" />
+                <span className="hidden sm:inline">Compartilhar Tela</span>
+              </>
+            )}
+          </button>
 
           {/* Settings */}
           <button

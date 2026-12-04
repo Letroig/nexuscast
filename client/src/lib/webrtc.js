@@ -32,10 +32,10 @@ function enhanceStereoAudioSdp(sdp) {
 
 function preferHighQualityVideoCodec(pc) {
   try {
-    const caps = RTCRtpReceiver.getCapabilities?.('video');
+    const caps = RTCRtpSender.getCapabilities?.('video');
     if (!caps?.codecs?.length) return;
-    // Prefer H264 / VP9 / AV1 for smooth hardware-accelerated 60fps screen sharing
-    const priority = ['video/H264', 'video/VP9', 'video/AV1', 'video/VP8'];
+    // Prefer H264 / VP9 / VP8 for maximum compatibility across Windows Electron & Android WebView
+    const priority = ['video/H264', 'video/VP9', 'video/VP8', 'video/AV1'];
     const sorted = [...caps.codecs].sort((a, b) => {
       const ia = priority.indexOf(a.mimeType);
       const ib = priority.indexOf(b.mimeType);
@@ -43,7 +43,11 @@ function preferHighQualityVideoCodec(pc) {
     });
     for (const t of pc.getTransceivers()) {
       if (t.sender?.track?.kind === 'video' && typeof t.setCodecPreferences === 'function') {
-        t.setCodecPreferences(sorted);
+        try {
+          t.setCodecPreferences(sorted);
+        } catch {
+          // Ignore unsupported codec preference combinations on some devices
+        }
       }
     }
   } catch {

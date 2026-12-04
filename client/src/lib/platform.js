@@ -51,5 +51,6 @@ export function getBuildNumber() {
 
 export function canShareScreen() {
   if (isElectron()) return true;
+  if (isAndroidApp()) return true;
   return Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
 }

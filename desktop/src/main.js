@@ -261,18 +261,28 @@ ipcMain.on('win:close', () => mainWindow?.close());
 ipcMain.on('app:reload', () => loadAppUrl());
 
 ipcMain.handle('screen:get-sources', async () => {
-  const sources = await desktopCapturer.getSources({
-    types: ['screen', 'window'],
-    thumbnailSize: { width: 320, height: 180 },
-    fetchWindowIcons: true,
-  });
+  let sources = [];
+  try {
+    sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 320, height: 180 },
+      fetchWindowIcons: true,
+    });
+  } catch (err) {
+    console.warn('[Screen] Retrying desktopCapturer without window icons:', err?.message);
+    sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 320, height: 180 },
+      fetchWindowIcons: false,
+    });
+  }
 
   return sources.map((s) => ({
     id: s.id,
-    name: s.name,
+    name: s.name || 'Tela',
     kind: s.id.startsWith('screen:') ? 'screen' : 'window',
-    thumbnail: s.thumbnail?.isEmpty() ? null : s.thumbnail.toDataURL(),
-    appIcon: s.appIcon?.isEmpty() ? null : s.appIcon.toDataURL(),
+    thumbnail: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
+    appIcon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
   }));
 });
 
@@ -320,6 +330,10 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
     const allowed = ['media', 'display-capture', 'mediaKeySystem', 'notifications', 'clipboard-read', 'clipboard-sanitized-write'];
     callback(allowed.includes(permission));
+  });
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+    const allowed = ['media', 'display-capture', 'mediaKeySystem', 'notifications', 'clipboard-read', 'clipboard-sanitized-write'];
+    return allowed.includes(permission);
   });
 
   setupDisplayMediaHandler();

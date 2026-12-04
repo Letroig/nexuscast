@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0",
-  "buildNumber": 1,
-  "releasedAt": "2026-12-03T21:00:00-03:00",
-  "notes": "Lançamento inicial do NexusCast: transmissão de tela 60fps com áudio do sistema, chat de voz P2P WebRTC, chat de texto com imagens/reações, PWA mobile e App Windows com atualização automática.",
+  "version": "1.1.0",
+  "buildNumber": 2,
+  "releasedAt": "2026-12-04T01:11:07.284Z",
+  "notes": "Corrigido seletor de telas no Windows, adicionada transmissão de tela nativa no Android/Tablet e modo Grade para todos da sala transmitirem juntos!",
   "forceReload": false
 }

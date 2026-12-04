@@ -2,10 +2,12 @@ package com.nexuscast.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,6 +25,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,6 +34,9 @@ public class MainActivity extends Activity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final int REQ_PERMISSIONS = 1001;
     private static final int REQ_FILE_CHOOSER = 1002;
+    private static final int REQ_SCREEN_CAPTURE = 1003;
+
+    private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
     private FrameLayout rootLayout;
     private WebView webView;
@@ -38,9 +44,14 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private ValueCallback<Uri[]> filePathCallback;
 
+    private int pendingMaxW = 1280;
+    private int pendingMaxH = 720;
+    private int pendingFps = 20;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = new WeakReference<>(this);
 
         // Keep screen on during voice calls / watching streams
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -61,6 +72,12 @@ public class MainActivity extends Activity {
         loadConfiguredServer();
     }
 
+    @Override
+    protected void onDestroy() {
+        stopService(new Intent(this, ScreenCaptureService.class));
+        super.onDestroy();
+    }
+
     private void requestMediaPermissions() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             List<String> needed = new ArrayList<>();
@@ -69,6 +86,9 @@ public class MainActivity extends Activity {
             }
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(Manifest.permission.CAMERA);
+            }
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS);
             }
             if (!needed.isEmpty()) {
                 requestPermissions(needed.toArray(new String[0]), REQ_PERMISSIONS);
@@ -97,6 +117,20 @@ public class MainActivity extends Activity {
                 .apply();
     }
 
+    private void injectAndroidBridgeJs(WebView view) {
+        view.evaluateJavascript(
+                "window.nexusAndroid = {" +
+                "  isAndroidApp: true," +
+                "  getServerUrl: () => window.nexusAndroidBridge.getServerUrl()," +
+                "  setServerUrl: (u) => window.nexusAndroidBridge.setServerUrl(u)," +
+                "  clearCacheAndReload: () => window.nexusAndroidBridge.clearCacheAndReload()," +
+                "  startScreenShare: (w, h, fps) => window.nexusAndroidBridge.startScreenShare(w || 1280, h || 720, fps || 20)," +
+                "  stopScreenShare: () => window.nexusAndroidBridge.stopScreenShare()" +
+                "};",
+                null
+        );
+    }
+
     private void setupWebView() {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -112,18 +146,15 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                injectAndroidBridgeJs(view);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                // Expose clean window.nexusAndroid API matching client/src/lib/platform.js
-                view.evaluateJavascript(
-                        "window.nexusAndroid = {" +
-                        "  isAndroidApp: true," +
-                        "  getServerUrl: () => window.nexusAndroidBridge.getServerUrl()," +
-                        "  setServerUrl: (u) => window.nexusAndroidBridge.setServerUrl(u)," +
-                        "  clearCacheAndReload: () => window.nexusAndroidBridge.clearCacheAndReload()" +
-                        "};",
-                        null
-                );
+                injectAndroidBridgeJs(view);
             }
 
             @Override
@@ -206,6 +237,48 @@ public class MainActivity extends Activity {
         }
     }
 
+    public static void deliverScreenFrame(final String base64Jpeg, final int width, final int height) {
+        final MainActivity act = activeInstance.get();
+        if (act == null || act.webView == null) return;
+        act.runOnUiThread(() -> {
+            try {
+                act.webView.evaluateJavascript(
+                        "window.__nexusOnAndroidScreenFrame && window.__nexusOnAndroidScreenFrame('" + base64Jpeg + "'," + width + "," + height + ");",
+                        null
+                );
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    public static void notifyScreenStarted() {
+        final MainActivity act = activeInstance.get();
+        if (act == null || act.webView == null) return;
+        act.runOnUiThread(() -> act.webView.evaluateJavascript(
+                "window.__nexusOnAndroidScreenStarted && window.__nexusOnAndroidScreenStarted();",
+                null
+        ));
+    }
+
+    public static void notifyScreenDenied(final String reason) {
+        final MainActivity act = activeInstance.get();
+        if (act == null || act.webView == null) return;
+        final String safe = (reason == null ? "" : reason).replace("'", "\\'");
+        act.runOnUiThread(() -> act.webView.evaluateJavascript(
+                "window.__nexusOnAndroidScreenDenied && window.__nexusOnAndroidScreenDenied('" + safe + "');",
+                null
+        ));
+    }
+
+    public static void notifyScreenStopped() {
+        final MainActivity act = activeInstance.get();
+        if (act == null || act.webView == null) return;
+        act.runOnUiThread(() -> act.webView.evaluateJavascript(
+                "window.__nexusOnAndroidScreenStopped && window.__nexusOnAndroidScreenStopped();",
+                null
+        ));
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -213,6 +286,25 @@ public class MainActivity extends Activity {
             Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
+            return;
+        }
+        if (requestCode == REQ_SCREEN_CAPTURE) {
+            if (resultCode == RESULT_OK && data != null) {
+                Intent svc = new Intent(this, ScreenCaptureService.class);
+                svc.setAction(ScreenCaptureService.ACTION_START);
+                svc.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode);
+                svc.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data);
+                svc.putExtra(ScreenCaptureService.EXTRA_MAX_WIDTH, pendingMaxW);
+                svc.putExtra(ScreenCaptureService.EXTRA_MAX_HEIGHT, pendingMaxH);
+                svc.putExtra(ScreenCaptureService.EXTRA_FPS, pendingFps);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svc);
+                } else {
+                    startService(svc);
+                }
+            } else {
+                notifyScreenDenied("Permissão de compartilhamento de tela cancelada.");
+            }
         }
     }
 
@@ -249,6 +341,31 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 webView.clearCache(true);
                 loadConfiguredServer();
+            });
+        }
+
+        @JavascriptInterface
+        public void startScreenShare(int maxW, int maxH, int fps) {
+            pendingMaxW = maxW;
+            pendingMaxH = maxH;
+            pendingFps = fps;
+            runOnUiThread(() -> {
+                try {
+                    MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    Intent captureIntent = mpm.createScreenCaptureIntent();
+                    startActivityForResult(captureIntent, REQ_SCREEN_CAPTURE);
+                } catch (Exception e) {
+                    notifyScreenDenied("Não foi possível iniciar captura de tela: " + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopScreenShare() {
+            runOnUiThread(() -> {
+                Intent svc = new Intent(MainActivity.this, ScreenCaptureService.class);
+                svc.setAction(ScreenCaptureService.ACTION_STOP);
+                startService(svc);
             });
         }
     }

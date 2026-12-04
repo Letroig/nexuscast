@@ -9,8 +9,10 @@ import {
   Gamepad2,
   FileText,
   Sparkles,
+  Smartphone,
+  AlertTriangle,
 } from 'lucide-react';
-import { isElectron, getDesktopBridge } from '../lib/platform.js';
+import { isElectron, isAndroidApp, getDesktopBridge } from '../lib/platform.js';
 
 const RESOLUTIONS = [
   { id: '720p', label: '720p', desc: 'Leve' },
@@ -20,32 +22,49 @@ const RESOLUTIONS = [
 ];
 
 const FPS_OPTIONS = [15, 30, 60];
+const ANDROID_FPS_OPTIONS = [15, 24, 30];
 
 export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
   const electronMode = isElectron();
+  const androidAppMode = isAndroidApp();
   const [tab, setTab] = useState('screens'); // 'screens' | 'windows'
   const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [selectedSource, setSelectedSource] = useState(null);
 
-  const [resolution, setResolution] = useState(settings?.defaultResolution || '1080p');
-  const [fps, setFps] = useState(settings?.defaultFps || 60);
-  const [includeAudio, setIncludeAudio] = useState(settings?.includeSystemAudio ?? true);
+  const [resolution, setResolution] = useState(
+    androidAppMode ? '720p' : settings?.defaultResolution || '1080p'
+  );
+  const [fps, setFps] = useState(androidAppMode ? 24 : settings?.defaultFps || 60);
+  const [includeAudio, setIncludeAudio] = useState(
+    androidAppMode ? false : settings?.includeSystemAudio ?? true
+  );
   const [contentHint, setContentHint] = useState(settings?.defaultContentHint || 'motion');
 
   const loadSources = async () => {
     const bridge = getDesktopBridge();
     if (!bridge?.getScreenSources) return;
     setLoading(true);
+    setLoadError('');
     try {
       const list = await bridge.getScreenSources();
-      setSources(list || []);
-      if (list?.length > 0 && !selectedSource) {
-        const firstScreen = list.find((s) => s.kind === 'screen') || list[0];
-        setSelectedSource(firstScreen);
+      const safeList = Array.isArray(list) ? list : [];
+      setSources(safeList);
+      if (safeList.length > 0) {
+        const stillExists = selectedSource && safeList.some((s) => s.id === selectedSource.id);
+        if (!stillExists) {
+          const firstScreen = safeList.find((s) => s.kind === 'screen') || safeList[0];
+          setSelectedSource(firstScreen);
+        }
+      } else {
+        setLoadError('Nenhuma tela retornada pelo sistema. Você ainda pode transmitir a tela principal.');
       }
     } catch (err) {
       console.error('Erro ao listar telas:', err);
+      setLoadError(
+        'Não foi possível carregar as miniaturas (você ainda pode clicar em Transmitir Agora para usar a tela principal).'
+      );
     } finally {
       setLoading(false);
     }
@@ -66,14 +85,17 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
   const handleConfirm = () => {
     onStart({
       sourceId: selectedSource?.id || null,
-      sourceLabel: selectedSource?.name || 'Tela',
+      sourceLabel: selectedSource?.name || (androidAppMode ? 'Tela do Android' : 'Tela Principal'),
       resolution,
       fps,
-      includeAudio,
+      includeAudio: androidAppMode ? false : includeAudio,
       contentHint,
     });
     onClose();
   };
+
+  const availableResolutions = androidAppMode ? RESOLUTIONS.slice(0, 2) : RESOLUTIONS;
+  const availableFps = androidAppMode ? ANDROID_FPS_OPTIONS : FPS_OPTIONS;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -82,18 +104,24 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
         <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between">
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Monitor className="w-5 h-5 text-[#5865f2]" />
+              {androidAppMode ? (
+                <Smartphone className="w-5 h-5 text-[#5865f2]" />
+              ) : (
+                <Monitor className="w-5 h-5 text-[#5865f2]" />
+              )}
               Compartilhar Tela
             </h2>
             <p className="text-xs text-[#949ba4] mt-0.5">
               {electronMode
                 ? 'Escolha um monitor ou janela/jogo e ajuste a qualidade da transmissão.'
-                : 'Configure a qualidade antes de escolher sua tela ou aba no navegador.'}
+                : androidAppMode
+                  ? 'O Android pedirá permissão para capturar a tela inteira do seu tablet/celular (funciona em jogos e outros apps).'
+                  : 'Configure a qualidade antes de escolher sua tela, janela ou aba no navegador.'}
             </p>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#949ba4] hover:text-white hover:bg-white/10 transition"
+            className="p-1.5 rounded-lg text-[#949ba4] hover:text-white hover:bg-white/10 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -139,6 +167,13 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                 </button>
               </div>
 
+              {loadError && (
+                <div className="p-3 rounded-xl bg-[#f0b232]/15 border border-[#f0b232]/40 text-xs text-[#f0b232] flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{loadError}</span>
+                </div>
+              )}
+
               {loading && sources.length === 0 ? (
                 <div className="py-12 text-center text-sm text-[#949ba4]">
                   Carregando telas e janelas abertas...
@@ -165,8 +200,9 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                               className="w-full h-full object-contain"
                             />
                           ) : (
-                            <div className="w-full h-full flex items-center justify-center text-[#949ba4]">
-                              <Monitor className="w-8 h-8" />
+                            <div className="w-full h-full flex flex-col items-center justify-center text-[#949ba4] gap-1">
+                              <Monitor className="w-7 h-7" />
+                              <span className="text-[10px]">{src.name}</span>
                             </div>
                           )}
                           {active && (
@@ -186,9 +222,9 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                       </button>
                     );
                   })}
-                  {visibleSources.length === 0 && (
-                    <div className="col-span-full py-8 text-center text-xs text-[#949ba4]">
-                      Nenhuma janela encontrada nesta categoria.
+                  {visibleSources.length === 0 && !loading && (
+                    <div className="col-span-full py-6 text-center text-xs text-[#949ba4]">
+                      Nenhuma fonte encontrada nesta aba. Clique em "Atualizar lista" ou use "Transmitir Agora" para a tela principal.
                     </div>
                   )}
                 </div>
@@ -203,8 +239,8 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
               <label className="text-xs font-bold uppercase tracking-wider text-[#949ba4] block mb-2.5">
                 Resolução
               </label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {RESOLUTIONS.map((r) => (
+              <div className={`grid gap-1.5 ${androidAppMode ? 'grid-cols-2' : 'grid-cols-4'}`}>
+                {availableResolutions.map((r) => (
                   <button
                     key={r.id}
                     onClick={() => setResolution(r.id)}
@@ -227,7 +263,7 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
                 Taxa de Quadros (FPS)
               </label>
               <div className="grid grid-cols-3 gap-2">
-                {FPS_OPTIONS.map((val) => (
+                {availableFps.map((val) => (
                   <button
                     key={val}
                     onClick={() => setFps(val)}
@@ -245,83 +281,85 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
           </div>
 
           {/* Content mode + System Audio */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-[#1e1f22] p-4 rounded-xl border border-white/5">
-              <label className="text-xs font-bold uppercase tracking-wider text-[#949ba4] block mb-2.5">
-                Prioridade de Vídeo
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => setContentHint('motion')}
-                  className={`p-2.5 rounded-lg text-left border transition cursor-pointer ${
-                    contentHint === 'motion'
-                      ? 'bg-[#5865f2]/20 border-[#5865f2] text-white'
-                      : 'bg-[#2b2d31] border-transparent text-[#b5bac1] hover:bg-[#383a40]'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <Gamepad2 className="w-3.5 h-3.5 text-[#5865f2]" />
-                    Jogos / Vídeo
-                  </div>
-                  <div className="text-[11px] opacity-70 mt-0.5">Prioriza fluidez 60fps</div>
-                </button>
-                <button
-                  onClick={() => setContentHint('detail')}
-                  className={`p-2.5 rounded-lg text-left border transition cursor-pointer ${
-                    contentHint === 'detail'
-                      ? 'bg-[#5865f2]/20 border-[#5865f2] text-white'
-                      : 'bg-[#2b2d31] border-transparent text-[#b5bac1] hover:bg-[#383a40]'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <FileText className="w-3.5 h-3.5 text-[#23a55a]" />
-                    Texto / Código
-                  </div>
-                  <div className="text-[11px] opacity-70 mt-0.5">Prioriza nitidez</div>
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-[#1e1f22] p-4 rounded-xl border border-white/5 flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-[#949ba4]">
-                    Áudio da Transmissão
-                  </div>
-                  <div className="text-xs text-[#dbdee1] mt-1">
-                    {electronMode
-                      ? 'Captura áudio estéreo do PC/Jogo (Loopback Windows)'
-                      : 'Marque "Compartilhar áudio" na janela do navegador'}
-                  </div>
-                </div>
-                <button
-                  onClick={() => setIncludeAudio(!includeAudio)}
-                  className={`w-12 h-7 rounded-full p-1 transition cursor-pointer shrink-0 ${
-                    includeAudio ? 'bg-[#23a55a]' : 'bg-[#4e5058]'
-                  }`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                      includeAudio ? 'translate-x-5' : 'translate-x-0'
+          {!androidAppMode && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="bg-[#1e1f22] p-4 rounded-xl border border-white/5">
+                <label className="text-xs font-bold uppercase tracking-wider text-[#949ba4] block mb-2.5">
+                  Prioridade de Vídeo
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setContentHint('motion')}
+                    className={`p-2.5 rounded-lg text-left border transition cursor-pointer ${
+                      contentHint === 'motion'
+                        ? 'bg-[#5865f2]/20 border-[#5865f2] text-white'
+                        : 'bg-[#2b2d31] border-transparent text-[#b5bac1] hover:bg-[#383a40]'
                     }`}
-                  />
-                </button>
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      <Gamepad2 className="w-3.5 h-3.5 text-[#5865f2]" />
+                      Jogos / Vídeo
+                    </div>
+                    <div className="text-[11px] opacity-70 mt-0.5">Prioriza fluidez 60fps</div>
+                  </button>
+                  <button
+                    onClick={() => setContentHint('detail')}
+                    className={`p-2.5 rounded-lg text-left border transition cursor-pointer ${
+                      contentHint === 'detail'
+                        ? 'bg-[#5865f2]/20 border-[#5865f2] text-white'
+                        : 'bg-[#2b2d31] border-transparent text-[#b5bac1] hover:bg-[#383a40]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      <FileText className="w-3.5 h-3.5 text-[#23a55a]" />
+                      Texto / Código
+                    </div>
+                    <div className="text-[11px] opacity-70 mt-0.5">Prioriza nitidez</div>
+                  </button>
+                </div>
               </div>
-              <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#949ba4]">
-                {includeAudio ? (
-                  <>
-                    <Volume2 className="w-3.5 h-3.5 text-[#2dc770]" />
-                    <span className="text-[#2dc770]">Áudio do sistema ativado (Opus Estéreo 128kbps)</span>
-                  </>
-                ) : (
-                  <>
-                    <VolumeX className="w-3.5 h-3.5" />
-                    <span>Somente imagem (sem áudio do PC)</span>
-                  </>
-                )}
+
+              <div className="bg-[#1e1f22] p-4 rounded-xl border border-white/5 flex flex-col justify-between">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-[#949ba4]">
+                      Áudio da Transmissão
+                    </div>
+                    <div className="text-xs text-[#dbdee1] mt-1">
+                      {electronMode
+                        ? 'Captura áudio estéreo do PC/Jogo (Loopback Windows)'
+                        : 'Marque "Compartilhar áudio" na janela do navegador'}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setIncludeAudio(!includeAudio)}
+                    className={`w-12 h-7 rounded-full p-1 transition cursor-pointer shrink-0 ${
+                      includeAudio ? 'bg-[#23a55a]' : 'bg-[#4e5058]'
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                        includeAudio ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+                <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#949ba4]">
+                  {includeAudio ? (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5 text-[#2dc770]" />
+                      <span className="text-[#2dc770]">Áudio do sistema ativado (Opus Estéreo 128kbps)</span>
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5" />
+                      <span>Somente imagem (sem áudio do PC)</span>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -329,7 +367,7 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
           <div className="text-xs text-[#949ba4] flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-[#5865f2]" />
             <span>
-              {resolution.toUpperCase()} • {fps} FPS • {includeAudio ? 'Com áudio' : 'Sem áudio'}
+              {resolution.toUpperCase()} • {fps} FPS {androidAppMode ? '• Tela Android' : includeAudio ? '• Com áudio' : '• Sem áudio'}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -341,8 +379,7 @@ export function ScreenPickerModal({ isOpen, onClose, onStart, settings }) {
             </button>
             <button
               onClick={handleConfirm}
-              disabled={electronMode && !selectedSource}
-              className="px-5 py-2 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] disabled:opacity-50 text-white text-sm font-semibold transition shadow-lg shadow-[#5865f2]/25 cursor-pointer"
+              className="px-5 py-2 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-semibold transition shadow-lg shadow-[#5865f2]/25 cursor-pointer"
             >
               Transmitir Agora
             </button>

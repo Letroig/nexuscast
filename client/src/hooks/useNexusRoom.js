@@ -591,7 +591,7 @@ export function useNexusRoom() {
     };
   }, [room, toggleMic, toggleDeafen]);
 
-  // Start Screen Share (supports both Electron native loopback picker & Browser getDisplayMedia!)
+  // Start Screen Share (supports Windows Electron loopback, Android native MediaProjection, & Browser getDisplayMedia!)
   const startScreenShare = useCallback(
     async ({
       sourceId = null,
@@ -609,29 +609,138 @@ export function useNexusRoom() {
         '4k': { width: 3840, height: 2160 },
       }[resolution] || { width: 1920, height: 1080 };
 
+      // 1. Native Android APK Screen Sharing via MediaProjection -> Canvas -> WebRTC MediaStream!
+      const androidBridge = getAndroidBridge();
+      if (androidBridge?.startScreenShare) {
+        try {
+          const targetFps = Math.min(30, Number(fps) || 20);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.min(1280, resDims.width);
+          canvas.height = Math.min(720, resDims.height);
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#111214';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          const img = new Image();
+          let decoding = false;
+
+          const resultPromise = new Promise((resolve) => {
+            window.__nexusOnAndroidScreenStarted = () => resolve({ ok: true });
+            window.__nexusOnAndroidScreenDenied = (msg) =>
+              resolve({ ok: false, error: msg || 'Permissão de captura de tela negada no Android.' });
+          });
+
+          window.__nexusOnAndroidScreenFrame = (b64, w, h) => {
+            if (decoding) return;
+            decoding = true;
+            img.onload = () => {
+              if (w && h && (canvas.width !== w || canvas.height !== h)) {
+                canvas.width = w;
+                canvas.height = h;
+              }
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              decoding = false;
+            };
+            img.onerror = () => {
+              decoding = false;
+            };
+            img.src = 'data:image/jpeg;base64,' + b64;
+          };
+
+          window.__nexusOnAndroidScreenStopped = () => {
+            stopScreenShare();
+          };
+
+          androidBridge.startScreenShare(resDims.width, resDims.height, targetFps);
+          const perm = await resultPromise;
+          if (!perm.ok) {
+            window.__nexusOnAndroidScreenFrame = null;
+            window.__nexusOnAndroidScreenStopped = null;
+            setErrorBanner(perm.error);
+            return perm;
+          }
+
+          const canvasStream = canvas.captureStream(targetFps);
+          if (screenStreamRef.current) {
+            screenStreamRef.current.getTracks().forEach((t) => t.stop());
+          }
+          screenStreamRef.current = canvasStream;
+          setLocalScreenStream(canvasStream);
+          setScreenSharing(true);
+
+          await rtcRef.current?.setLocalStream('screen', canvasStream, {
+            resolution,
+            fps: targetFps,
+            contentHint: 'motion',
+          });
+
+          socketRef.current?.emit('media:state', {
+            screenSharing: true,
+            screenInfo: {
+              resolution,
+              fps: targetFps,
+              hasAudio: false,
+              label: 'Tela do Android',
+            },
+          });
+          playSfx('streamStart');
+          return { ok: true };
+        } catch (err) {
+          setErrorBanner(`Erro ao transmitir tela no Android: ${err.message}`);
+          return { ok: false, error: err.message };
+        }
+      }
+
+      // 2. Check if browser supports getDisplayMedia
+      const bridge = getDesktopBridge();
+      if (!bridge && !(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function')) {
+        setErrorBanner(
+          'Seu navegador móvel não permite capturar tela diretamente. Instale o App NexusCast (.apk) no tablet/celular para transmitir sua tela!'
+        );
+        return { ok: false };
+      }
+
+      // 3. Windows Electron or Desktop Browser
       try {
-        const bridge = getDesktopBridge();
-        if (bridge?.selectScreenSource && sourceId) {
+        if (bridge?.selectScreenSource) {
           // Tell Electron main process which source & whether to attach Windows WASAPI loopback audio!
           await bridge.selectScreenSource({ sourceId, includeAudio });
         }
 
-        const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            width: { ideal: resDims.width, max: resDims.width },
-            height: { ideal: resDims.height, max: resDims.height },
-            frameRate: { ideal: Number(fps) || 60, max: Number(fps) || 60 },
-          },
-          audio: includeAudio
-            ? {
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-                channelCount: 2,
-                sampleRate: 48000,
-              }
-            : false,
-        });
+        const videoConstraints = {
+          width: { ideal: resDims.width, max: resDims.width },
+          height: { ideal: resDims.height, max: resDims.height },
+          frameRate: { ideal: Number(fps) || 60, max: Number(fps) || 60 },
+        };
+
+        let displayStream;
+        try {
+          displayStream = await navigator.mediaDevices.getDisplayMedia({
+            video: videoConstraints,
+            audio: includeAudio
+              ? {
+                  echoCancellation: false,
+                  noiseSuppression: false,
+                  autoGainControl: false,
+                  channelCount: 2,
+                  sampleRate: 48000,
+                }
+              : false,
+          });
+        } catch (audioErr) {
+          // If system audio loopback fails on a specific audio driver, retry smoothly with video only!
+          if (includeAudio && audioErr.name !== 'NotAllowedError' && audioErr.name !== 'AbortError') {
+            if (bridge?.selectScreenSource) {
+              await bridge.selectScreenSource({ sourceId, includeAudio: false });
+            }
+            displayStream = await navigator.mediaDevices.getDisplayMedia({
+              video: videoConstraints,
+              audio: false,
+            });
+          } else {
+            throw audioErr;
+          }
+        }
 
         // Stop previous screen share if running
         if (screenStreamRef.current) {
@@ -678,6 +787,16 @@ export function useNexusRoom() {
   );
 
   const stopScreenShare = useCallback(() => {
+    const androidBridge = getAndroidBridge();
+    if (androidBridge?.stopScreenShare) {
+      try {
+        androidBridge.stopScreenShare();
+      } catch {
+        // ignore
+      }
+      window.__nexusOnAndroidScreenFrame = null;
+      window.__nexusOnAndroidScreenStopped = null;
+    }
     if (screenStreamRef.current) {
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
