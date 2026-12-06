@@ -138,6 +138,21 @@ let autoUpdaterReady = false;
 let nativeUpdateDownloaded = false;
 let nativeUpdateAutoInstall = false;
 let startupSplashActive = false;
+let mainPageLoaded = false;
+
+function performQuitAndInstall() {
+  isQuitting = true;
+  stopFilteredAudioHelper();
+  try {
+    if (tray && !tray.isDestroyed()) tray.destroy();
+  } catch {}
+  tray = null;
+  try {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.destroy();
+  } catch {}
+  splashWindow = null;
+  autoUpdater.quitAndInstall(true, true);
+}
 
 function updateSplash(status, sub = '', pct = -1) {
   if (!splashWindow || splashWindow.isDestroyed()) return;
@@ -224,8 +239,12 @@ function setupAutoUpdater() {
       nativeUpdateAutoInstall = false;
       sendUpdateStatus({ state: 'up-to-date' });
       if (startupSplashActive) {
-        updateSplash('Tudo atualizado!', 'Abrindo NexusCast...', 100);
-        setTimeout(closeSplashAndShowMain, 350);
+        if (mainPageLoaded) {
+          updateSplash('Tudo atualizado!', 'Abrindo NexusCast...', 100);
+          setTimeout(closeSplashAndShowMain, 300);
+        } else {
+          updateSplash('Conectando ao servidor...', 'Acordando nuvem NexusCast...', -1);
+        }
       }
     });
 
@@ -252,9 +271,8 @@ function setupAutoUpdater() {
           updateSplash(`Instalando v${info.version}...`, 'Reabrindo automaticamente...', 100);
         }
         setTimeout(() => {
-          isQuitting = true;
-          autoUpdater.quitAndInstall(true, true);
-        }, 500);
+          performQuitAndInstall();
+        }, 450);
       }
     });
 
@@ -345,10 +363,22 @@ function createWindow(showImmediately = true) {
     return { action: 'deny' };
   });
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainPageLoaded = true;
+    if (startupSplashActive && !nativeUpdateAutoInstall) {
+      updateSplash('Tudo pronto!', 'Abrindo NexusCast...', 100);
+      setTimeout(closeSplashAndShowMain, 250);
+    }
+  });
+
   mainWindow.webContents.on('did-fail-load', (_ev, errorCode) => {
     // Ignore aborted navigations (-3)
     if (errorCode === -3) return;
+    mainPageLoaded = true;
     mainWindow.loadFile(path.join(__dirname, 'offline.html'));
+    if (startupSplashActive && !nativeUpdateAutoInstall) {
+      closeSplashAndShowMain();
+    }
   });
 
   mainWindow.on('maximize', () => mainWindow.webContents.send('win:state', { maximized: true }));
@@ -540,8 +570,7 @@ ipcMain.handle('updater:start-download', async () => {
     return { ok: false, reason: 'dev-mode' };
   }
   if (nativeUpdateDownloaded) {
-    isQuitting = true;
-    autoUpdater.quitAndInstall(true, true);
+    performQuitAndInstall();
     return { ok: true, installing: true };
   }
   try {
@@ -561,9 +590,7 @@ ipcMain.handle('updater:start-download', async () => {
 });
 
 ipcMain.on('updater:install', () => {
-  isQuitting = true;
-  // (isSilent=true, isForceRunAfter=true) -> updates silently over current .exe and reopens automatically!
-  autoUpdater.quitAndInstall(true, true);
+  performQuitAndInstall();
 });
 
 // ============================================================

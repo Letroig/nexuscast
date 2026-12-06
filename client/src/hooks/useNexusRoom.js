@@ -117,15 +117,25 @@ export function useNexusRoom() {
   const settingsRef = useRef(settings);
   const deafenedRef = useRef(deafened);
   const micMutedRef = useRef(micMuted);
+  const peerVolumesRef = useRef(peerVolumes);
+  const activeJoinParamsRef = useRef(null);
+  const roomRef = useRef(room);
 
   settingsRef.current = settings;
   deafenedRef.current = deafened;
   micMutedRef.current = micMuted;
+  peerVolumesRef.current = peerVolumes;
+  roomRef.current = room;
 
   const updateSettings = useCallback((patch) => {
     setSettingsState((prev) => {
       const next = { ...prev, ...patch };
       saveSettings(next);
+      if (patch.audioOutputId !== undefined) {
+        for (const player of remoteAudioPlayersRef.current.values()) {
+          player.setSinkId(patch.audioOutputId);
+        }
+      }
       return next;
     });
   }, []);
@@ -187,6 +197,35 @@ export function useNexusRoom() {
     socket.on('connect', () => {
       setSocketConnected(true);
       setSelfId(socket.id);
+      // Auto-rejoin active room after temporary Wi-Fi drop or server restart!
+      const savedJoin = activeJoinParamsRef.current;
+      if (savedJoin && roomRef.current) {
+        socket.emit('room:join', savedJoin, async (res) => {
+          if (!res?.ok) return;
+          setSelfId(res.selfId);
+          setRoom(res.room);
+          setParticipants(res.room.participants || []);
+          setMessages(res.room.messages || []);
+          rtcRef.current?.destroy();
+          const iceConfig = await fetchIceConfig();
+          const rtc = new WebRTCManager({
+            socket,
+            selfId: res.selfId,
+            iceConfig,
+            onRemoteStreamsChange: handleRemoteStreamsUpdate,
+            onPeerStats: (peerId, stats) => {
+              setPeerStats((prev) => ({ ...prev, [peerId]: stats }));
+            },
+          });
+          rtcRef.current = rtc;
+          if (micStreamRef.current) await rtc.setLocalStream('mic', micStreamRef.current);
+          if (screenStreamRef.current) await rtc.setLocalStream('screen', screenStreamRef.current);
+          if (cameraStreamRef.current) await rtc.setLocalStream('camera', cameraStreamRef.current);
+          for (const p of res.room.participants || []) {
+            if (p.id !== res.selfId) rtc.ensurePeer(p.id);
+          }
+        });
+      }
     });
 
     socket.on('disconnect', () => {
@@ -367,7 +406,8 @@ export function useNexusRoom() {
     if (micStream && micStream.getAudioTracks().length > 0) {
       if (!existingPlayer || existingPlayer.stream !== micStream) {
         existingPlayer?.destroy();
-        const player = new RemoteAudioPlayer(micStream, 1.0);
+        const savedVol = peerVolumesRef.current[peerId] ?? 1.0;
+        const player = new RemoteAudioPlayer(micStream, savedVol);
         player.setDeafened(deafenedRef.current);
         if (settingsRef.current.audioOutputId) {
           player.setSinkId(settingsRef.current.audioOutputId);
@@ -451,6 +491,7 @@ export function useNexusRoom() {
     for (const stop of remoteVadStopsRef.current.values()) stop();
     remoteVadStopsRef.current.clear();
 
+    activeJoinParamsRef.current = null;
     setRoom(null);
     setParticipants([]);
     setMessages([]);
@@ -490,6 +531,18 @@ export function useNexusRoom() {
               resolve({ ok: false, message: res?.message || 'Não foi possível entrar na sala.' });
               return;
             }
+
+            activeJoinParamsRef.current = {
+              code: res.room.code,
+              name: res.room.name,
+              password,
+              isPublic: res.room.isPublic,
+              user: {
+                ...user,
+                platform: getPlatformLabel(),
+                micMuted: startMuted || settingsRef.current.pushToTalk,
+              },
+            };
 
             setSelfId(res.selfId);
             setRoom(res.room);

@@ -67,11 +67,25 @@
           input.value = window.nexusAndroidBridge.getServerUrl() || '';
         }
       } catch (e) {}
+      let secs = 6;
+      const timer = setInterval(() => {
+        secs--;
+        if (secs <= 0) {
+          clearInterval(timer);
+          status.textContent = 'Reconectando ao servidor...';
+          window.nexusAndroidBridge?.clearCacheAndReload();
+        } else {
+          status.textContent = 'Acordando servidor... tentando de novo em ' + secs + 's';
+        }
+      }, 1000);
+      input.onfocus = () => { clearInterval(timer); status.textContent = ''; };
       document.getElementById('retryBtn').onclick = () => {
+        clearInterval(timer);
         status.textContent = 'Reconectando...';
         window.nexusAndroidBridge?.clearCacheAndReload();
       };
       document.getElementById('saveBtn').onclick = () => {
+        clearInterval(timer);
         const v = input.value.trim();
         if (!v) return;
         status.textContent = 'Conectando ao servidor...';

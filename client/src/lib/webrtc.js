@@ -341,6 +341,7 @@ export class WebRTCManager {
   }
 
   _emitRemoteStreams(peerId, entry) {
+    const hasMeta = this.remoteStreamMeta.has(peerId);
     const meta = this.remoteStreamMeta.get(peerId) || {};
     const categorized = {
       mic: null,
@@ -352,11 +353,14 @@ export class WebRTCManager {
       const liveTracks = stream.getTracks().filter((t) => t.readyState === 'live');
       if (liveTracks.length === 0) continue;
 
-      const knownKind = meta[streamId];
-      if (knownKind && ['mic', 'screen', 'camera'].includes(knownKind)) {
-        categorized[knownKind] = stream;
+      if (hasMeta) {
+        // Authoritative stream-meta from peer: prevents ghost/frozen screen tiles after stopScreenShare!
+        const knownKind = meta[streamId];
+        if (knownKind && ['mic', 'screen', 'camera'].includes(knownKind)) {
+          categorized[knownKind] = stream;
+        }
       } else {
-        // Heuristic fallback before stream-meta arrives
+        // Initial heuristic fallback only before first stream-meta arrives
         const hasVideo = liveTracks.some((t) => t.kind === 'video');
         if (hasVideo) {
           if (!categorized.screen) categorized.screen = stream;

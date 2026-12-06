@@ -56,11 +56,25 @@
       window.nexusDesktop?.getConfig().then((cfg) => {
         if (cfg?.serverUrl) input.value = cfg.serverUrl;
       });
+      let secs = 6;
+      const timer = setInterval(() => {
+        secs--;
+        if (secs <= 0) {
+          clearInterval(timer);
+          status.textContent = 'Reconectando ao servidor...';
+          window.nexusDesktop?.reloadApp();
+        } else {
+          status.textContent = 'Acordando servidor... tentando de novo em ' + secs + 's';
+        }
+      }, 1000);
+      input.onfocus = () => { clearInterval(timer); status.textContent = ''; };
       document.getElementById('retryBtn').onclick = () => {
+        clearInterval(timer);
         status.textContent = 'Reconectando...';
         window.nexusDesktop?.reloadApp();
       };
       document.getElementById('saveBtn').onclick = async () => {
+        clearInterval(timer);
         const val = input.value.trim();
         if (!val) return;
         status.textContent = 'Salvando e conectando...';

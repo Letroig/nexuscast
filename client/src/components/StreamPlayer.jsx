@@ -28,6 +28,7 @@ export function StreamPlayer({
   const containerRef = useRef(null);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(isLocal); // always mute own preview to avoid echo
+  const [autoplayMuted, setAutoplayMuted] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [fitMode, setFitMode] = useState('contain'); // 'contain' | 'cover'
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -40,7 +41,13 @@ export function StreamPlayer({
     if (video.srcObject !== stream) {
       video.srcObject = stream;
     }
-    video.play().catch(() => {});
+    video.play().catch(() => {
+      // Browser/Mobile autoplay policy blocked unmuted playback -> start muted so video never freezes black!
+      video.muted = true;
+      setMuted(true);
+      setAutoplayMuted(true);
+      video.play().catch(() => {});
+    });
   }, [stream]);
 
   useEffect(() => {
@@ -99,6 +106,24 @@ export function StreamPlayer({
           !isScreen && isLocal ? 'scale-x-[-1]' : ''
         }`}
       />
+
+      {/* Autoplay unmute pill (only shown if browser forced muted start) */}
+      {autoplayMuted && muted && hasAudio && !deafened && (
+        <button
+          onClick={() => {
+            setMuted(false);
+            setAutoplayMuted(false);
+            if (videoRef.current) {
+              videoRef.current.muted = false;
+              videoRef.current.play().catch(() => {});
+            }
+          }}
+          className="absolute bottom-16 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-bold shadow-xl flex items-center gap-2 cursor-pointer"
+        >
+          <Volume2 className="w-4 h-4" />
+          Clique para ativar o áudio da transmissão
+        </button>
+      )}
 
       {/* Top Left Badge */}
       <div className="absolute top-3 left-3 flex items-center gap-2 z-10 pointer-events-none">
